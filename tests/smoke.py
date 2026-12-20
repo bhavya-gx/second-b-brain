@@ -43,7 +43,7 @@ J('S.timer.startedAt-=26*60000;S.timer.began-=26*60000;save();tick();1'); shot('
 check('target reached label',J('document.querySelector("#ringStatus").textContent')=='Target reached')
 click('[data-act="pause"]'); check('paused',J('!S.timer.running && S.timer.accumulated>=26*60000'))
 c.send('Page.reload'); time.sleep(1.2); check('timer survives reload',J('!S.timer.running && S.timer.accumulated>=26*60000 && !!document.querySelector("#clock")'))
-click('[data-act="finish"]'); time.sleep(.2); J('document.querySelector("#finishNote").value="edited vlog";document.querySelector("#finishForm").requestSubmit();1'); time.sleep(.3)
+click('[data-act="finish"]'); time.sleep(.3); J('S.sessions[S.sessions.length-1].note="edited vlog";save();render();1'); time.sleep(.2)
 check('session saved',J('S.sessions.length===1 && S.sessions[0].cat==="create" && Math.round(S.sessions[0].ms/60000)===26 && S.sessions[0].note==="edited vlog" && !S.timer.accumulated'),J('JSON.stringify(S.sessions)'))
 # quick log
 J('(()=>{const t=document.querySelector("#smartLogText");t.value="45 mins read";t.dispatchEvent(new Event("input",{bubbles:true}));})()')
@@ -73,7 +73,7 @@ J('document.querySelector("#paperStatus").value="Pass 1";document.querySelector(
 click('[data-act="addPaper"]'); time.sleep(.2); J('document.querySelector("#pTitle").value="<b>My paper</b>";document.querySelector("#pLink").value="https://example.org/p";document.querySelector("#paperForm").requestSubmit();1'); time.sleep(.3)
 check('paper added, html escaped',J('S.papers.length===6 && document.querySelector(".paper-title").textContent==="<b>My paper</b>" && !document.querySelector(".paper-title b")'))
 click('[data-act="focusPaper"]'); time.sleep(.3); check('paper focus',J('S.tab==="focus" && S.timer.running && S.timer.paperId===S.paperId && S.timer.cat==="research" && /Reading:/.test(document.querySelector(".reading").textContent)'))
-J('S.timer.startedAt-=5*60000;S.timer.began-=5*60000;1'); click('[data-act="finish"]'); time.sleep(.2); J('document.querySelector("#finishForm").requestSubmit();1'); time.sleep(.2)
+J('S.timer.startedAt-=5*60000;S.timer.began-=5*60000;1'); click('[data-act="finish"]'); time.sleep(.3)
 check('paper time tracked',J('Math.round(paperMs(S.paperId)/60000)')==5)
 # settings, backup round trip, dark mode
 click('[data-act="settings"]'); time.sleep(.3); shot('7-settings')
@@ -86,7 +86,7 @@ J('localStorage.setItem("sbb.theme","light");document.documentElement.dataset.th
 for t in ['focus','progress','research']:
     click(f'[data-tab="{t}"]'); time.sleep(.3); check(f'no sideways scroll on {t}',J('document.documentElement.scrollWidth<=390'),J('document.documentElement.scrollWidth'))
 time.sleep(1); check('service worker active',J('navigator.serviceWorker.getRegistration().then(r=>!!(r&&r.active))'))
-check('offline shell cached',J('caches.open("sbb-1.5.0").then(c=>c.keys()).then(k=>k.length>=8)'))
+check('offline shell cached',J('caches.open("sbb-1.5.1").then(c=>c.keys()).then(k=>k.length>=8)'))
 c.poll(0.3)
 errs=[m for m in c.events if m.get('method')=='Runtime.exceptionThrown' or (m.get('method')=='Log.entryAdded' and m['params']['entry']['level']=='error')]
 check('no console errors',not errs,json.dumps(errs)[:600])

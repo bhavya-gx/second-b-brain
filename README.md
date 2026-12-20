@@ -6,7 +6,7 @@ A free productivity tracker with three things in it:
 - **Heat maps.** Your history as a year of coloured days, a weekly chart, and the hours you work best.
 - **Research.** A reading list that picks a random paper for you, asks one question at a time, and keeps your notes, quotes and citations.
 
-New in 1.5: tabs at the bottom on phones, week / month / year views, weekly goals per category, a recap picture you can share, a searchable paper library, home-screen shortcuts, a backup reminder, and a feedback form that needs no account.
+New in 1.5: finishing a session saves straight away (with Undo), tabs at the bottom on phones, week / month / year views, weekly goals per category, a recap picture you can share, a searchable paper library, home-screen shortcuts, a backup reminder, and a feedback form that needs no account.
 
 Also in the box: sample data to try it out, a chime when you reach your focus target, undo for anything you delete, a lighter look for slower phones, and paper details filled in from a DOI or arXiv link.
 

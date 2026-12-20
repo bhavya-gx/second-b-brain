@@ -3,8 +3,7 @@
 'use strict';
 const { pad, iso, today, addDays, weekStart, hm, clock } = Core;
 const KEY = 'sbb.v1';
-const VERSION = '1.5.0';
-const WHATS_NEW = 'Tabs at the bottom, month and year views, weekly goals, a shareable recap and feedback without an account.';
+const VERSION = '1.5.1';
 /* Where in-app feedback is sent (see feedback-server/). Leave empty to send people to GitHub issues instead. */
 const FEEDBACK_API = 'https://second-b-brain-feedback.vercel.app/api/feedback';
 const FEEDBACK_URL = 'https://github.com/bhavya-gx/second-b-brain/issues/new';
@@ -173,23 +172,12 @@ function startFocus(cat, paperId) {
 function pauseFocus() { const t = S.timer; if (!t.running) return; t.accumulated += Date.now() - t.startedAt; t.running = false; save(); render(); }
 function resetTimer() { S.timer = { running: false, startedAt: 0, accumulated: 0, began: 0, cat: S.timer.cat, target: S.timer.target, paperId: '' }; }
 function finishFocus() {
-  const t = S.timer, ms = timerMs();
-  if (ms < 60000) {
-    if (!confirm('This session is under a minute, so it will not be saved. Stop the timer?')) return;
-    resetTimer(); save(); render(); return;
-  }
-  if (t.running) { t.accumulated = ms; t.running = false; save(); }
-  const p = paper(t.paperId);
-  dialog(`<h2>Session done</h2><p class="lead">${hm(ms)} of ${esc(CAT(t.cat).name)}${p ? ' · ' + esc(p.title) : ''}</p>
-    <form id="finishForm"><label class="f"><span>What did you work on? (optional)</span><input id="finishNote" maxlength="300" autocomplete="off" placeholder="e.g. drafted chapter 2"></label>
-    <div class="foot"><button class="btn" type="button" data-close>Keep going</button><button class="btn dark" type="submit">Save session</button></div></form>`, d => {
-    $('form', d).onsubmit = e => {
-      e.preventDefault();
-      const began = new Date(t.began || Date.now() - ms);
-      S.sessions.push({ id: uid(), date: iso(began), start: pad(began.getHours()) + ':' + pad(began.getMinutes()), end: nowHM(), ms: Math.round(ms), cat: t.cat, note: $('#finishNote', d).value.trim(), paperId: t.paperId || '' });
-      resetTimer(); save(); d.close(); render(); toast('Saved ' + hm(ms) + '. Nice work.');
-    };
-  });
+  const t = S.timer, ms = timerMs(), was = Object.assign({}, t, { accumulated: ms, running: false });
+  const back = id => () => { if (id) S.sessions = S.sessions.filter(x => x.id !== id); S.timer = was; save(); render(); };
+  if (ms < 60000) { resetTimer(); save(); render(); return toast('Under a minute, so not saved.', back()); }
+  const began = new Date(t.began || Date.now() - ms), id = uid();
+  S.sessions.push({ id, date: iso(began), start: pad(began.getHours()) + ':' + pad(began.getMinutes()), end: nowHM(), ms: Math.round(ms), cat: t.cat, note: '', paperId: t.paperId || '' });
+  resetTimer(); save(); render(); toast('Saved ' + hm(ms) + '.', back(id));
 }
 function tick() {
   const el = $('#clock');
@@ -266,7 +254,7 @@ function rhythmPreview(totals) {
 }
 function goalsHtml(ws) {
   const rows = S.categories.filter(c => c.goal > 0), we = addDays(ws, 6);
-  if (!rows.length) return S.sessions.length ? '<button class="textbtn goal-add" data-act="settings">Set a weekly goal ↗</button>' : '';
+  if (!rows.length) return '';
   return `<div class="goals" aria-label="Weekly goals">${rows.map(c => {
     const ms = S.sessions.reduce((n, x) => n + (x.cat === c.id && x.date >= ws && x.date <= we ? x.ms : 0), 0), pct = Math.min(100, ms / (c.goal * 3600000) * 100);
     return `<div class="goal ${cc(c.id)} ${pct >= 100 ? 'met' : ''}"><span>${esc(c.name)}</span><div class="goal-bar" role="img" aria-label="${Math.round(pct)}% of goal"><i style="width:${pct}%"></i></div><small>${hm(ms)} / ${c.goal}h${pct >= 100 ? ' ✓' : ''}</small></div>`;
@@ -280,10 +268,9 @@ function focusScreen() {
   const active = Object.keys(totals).filter(k => totals[k] > 0).length;
   return `<main class="today-shell view-stage view-enter"><div id="deepFocus">${focusCard()}</div>
     <div class="today-main"><section class="card capture"><div class="rowb"><h2>What did you do?</h2><button class="textbtn" data-act="history">History</button></div>
-      ${S.sessions.length ? '' : '<p class="muted small first-hint">New here? Start the timer above, or type what you did below, like “45 mins reading”.</p>'}
       <form id="smartLogForm"><label class="sr-only" for="smartLogText">What did you do, and for how long?</label>
       <textarea id="smartLogText" rows="2" maxlength="300" placeholder="e.g. 45 mins reading, or 2-4pm build">${esc(draft)}</textarea>
-      <div class="rowb"><span class="muted small"><span id="logHint">${mins ? '= ' + hm(mins * 60000) : ''}</span> Time and category are picked up as you type.</span>
+      <div class="rowb"><span class="muted small"><span id="logHint">${mins ? '= ' + hm(mins * 60000) : ''}</span></span>
       <span class="log-actions"><label class="sr-only" for="logCat">Category</label><select id="logCat" class="log-chip">${catOptions(Core.guessCategory(draft, S.categories) || S.timer.cat)}</select><button class="btn dark" type="submit">Log it</button></span></div></form>
       <div class="capture-grid">${S.categories.slice(0, 4).map(c => `<button class="capture-tile ${cc(c.id)}" data-quick-cat="${esc(c.id)}" aria-label="Add ${esc(c.name)} time"><span class="capture-plus">+</span><b>${esc(c.name)}</b><small>${hm(catToday(c.id))} today</small></button>`).join('')}</div>
       <div class="capture-foot"><button class="textbtn" data-act="addSession">Add past session</button><button class="textbtn" data-act="settings">Edit categories</button></div></section>
@@ -319,8 +306,7 @@ function rhythmCard() {
     <div class="an-stats"><div><strong>${top.join(' · ')}</strong><small>peak hours</small></div><div><strong>${DAY[byDay.indexOf(Math.max(...byDay))]}</strong><small>busiest day</small></div><div><strong>${Math.round(before / total * 100)}%</strong><small>before noon</small></div><div><strong>${Math.round(late / total * 100)}%</strong><small>after 9pm</small></div></div>
     <div class="rh-scroll"><div class="rh-grid"><div class="rh-bars"><span></span>${byHour.map((v, h) => `<i style="height:${Math.max(3, v / Math.max(...byHour, 1) * 100)}%" title="${hLabel(h)} · ${hm(v * 60000)}"></i>`).join('')}</div>
     ${grid.map((r, d) => `<div class="rh-row"><span class="rh-day">${DAY[d]}</span>${r.map((v, h) => `<i class="rh-cell l${lvl(v)}" title="${DAY[d]} ${hLabel(h)} · ${v ? hm(v * 60000) : 'nothing'}"></i>`).join('')}</div>`).join('')}
-    <div class="rh-row rh-hours"><span class="rh-day"></span>${byHour.map((_, h) => `<span>${h % 3 === 0 ? hLabel(h) : ''}</span>`).join('')}</div></div></div>
-    <p class="chart-caption">Each square is one hour of the week. Sessions are spread across the hours they covered.</p></section>`;
+    <div class="rh-row rh-hours"><span class="rh-day"></span>${byHour.map((_, h) => `<span>${h % 3 === 0 ? hLabel(h) : ''}</span>`).join('')}</div></div></div></section>`;
 }
 function sessionRow(x) {
   const c = CAT(x.cat), p = paper(x.paperId);
@@ -359,8 +345,7 @@ function progressScreen() {
     <div class="category-filters" role="group" aria-label="Filter by category"><button class="category-all ${f === 'all' ? 'selected' : ''}" data-filter="all" aria-pressed="${f === 'all'}">All</button>${S.categories.map(c => `<button class="${cc(c.id)} ${f === c.id ? 'selected' : ''}" data-filter="${esc(c.id)}" aria-pressed="${f === c.id}">${esc(c.name)}</button>`).join('')}</div>
     <div class="analytics-grid"><section class="card hours-card"><div class="rowb"><div><p class="eyebrow">${f === 'all' ? 'Focused time' : esc(CAT(f).name) + ' time'}</p><strong class="analytics-total" id="progressTotal">${hm(total)}</strong></div><div class="comparison"><b>${hm(prev)}</b><small>previous ${r.noun}</small></div></div>
       <p class="chart-caption">${current ? esc(r.label) + ' so far' : 'Full ' + r.noun}</p>
-      <div class="hours-chart period-${kind}">${bars.map((b, i) => `<button class="day-column ${b.now ? 'is-today' : ''}" ${b.attr} ${b.future ? 'disabled' : ''} aria-label="${esc(b.name)}: ${b.future ? 'not yet' : hm(b.ms)}" title="${esc(b.name)} · ${hm(b.ms)}"><span class="day-value">${b.future ? '' : b.value}</span><span class="day-track"><i class="${barCat}" style="height:${b.ms / peak * 100}%;--delay:${Math.min(i, 12) * 40}ms"></i></span><span>${b.label}</span></button>`).join('')}</div>
-      <p class="chart-caption">${kind === 'year' ? 'Tap a month to open it.' : 'Tap a day for its sessions.'}</p></section>
+      <div class="hours-chart period-${kind}">${bars.map((b, i) => `<button class="day-column ${b.now ? 'is-today' : ''}" ${b.attr} ${b.future ? 'disabled' : ''} aria-label="${esc(b.name)}: ${b.future ? 'not yet' : hm(b.ms)}" title="${esc(b.name)} · ${hm(b.ms)}"><span class="day-value">${b.future ? '' : b.value}</span><span class="day-track"><i class="${barCat}" style="height:${b.ms / peak * 100}%;--delay:${Math.min(i, 12) * 40}ms"></i></span><span>${b.label}</span></button>`).join('')}</div></section>
     <section class="card mix-card"><div class="rowb"><h2>Where it went</h2><span class="small">${list.length} session${list.length === 1 ? '' : 's'}</span></div>${mix.html}
       ${mix.total ? `<div class="allocation-list">${mix.rows.map(x => `<button class="${cc(x.c.id)}" data-filter-go="${esc(x.c.id)}"><span><i></i>${esc(x.c.name)}</span><strong>${Math.round(x.ms / mix.total * 100)}%</strong></button>`).join('')}</div>` : ''}</section></div>
     <div class="analysis-grid">${heatCard(totals)}${rhythmCard()}</div>
@@ -402,12 +387,10 @@ function researchScreen() {
       <p class="empty" id="libEmpty" hidden>No papers match that search.</p></details></main>`;
 }
 function welcome() {
-  return `<main class="today-shell view-stage view-enter welcome"><section class="card next-paper"><div class="rowb"><span class="eyebrow">Welcome</span></div><h2 class="paper-title">second b brain</h2><p class="paper-author">A calm place to track the work that matters to you.</p>
-    <ul class="features"><li><b>Deep focus</b><span>Start a timer when you sit down to work. It counts every minute.</span></li><li><b>Heat maps</b><span>See your history as a year of coloured days, and spot the slow weeks.</span></li><li><b>Research</b><span>Pick a random paper from your list, answer one question at a time, keep notes and citations.</span></li></ul></section>
-    <section class="card capture"><div class="rowb"><h2>What do you want to track?</h2></div><p class="muted small">Keep the ones you like, tap to remove the rest, or add your own. You can change them later in Settings.</p>
+  return `<main class="today-shell view-stage view-enter welcome"><section class="card capture"><h2 class="paper-title">second b brain</h2><p class="muted">Focus timer, heat maps and a reading list. Pick what you want to track.</p>
     <div class="category-filters" id="welcomeCats">${S.categories.map(c => `<button class="${cc(c.id)} selected" data-toggle-cat="${esc(c.id)}" aria-pressed="true">${esc(c.name)}</button>`).join('')}</div>
-    <form id="welcomeAdd" class="rowb"><input id="welcomeNew" maxlength="24" placeholder="Add your own, e.g. writing" aria-label="New category"><button class="btn" type="submit">Add</button></form>
-    <div class="timerbtns"><button class="btn dark" data-act="begin">Start tracking</button><button class="btn" data-act="sample">Try it with sample data</button></div><p class="muted small center">Free. No account. Your data stays on this device.</p></section></main>`;
+    <form id="welcomeAdd" class="rowb"><input id="welcomeNew" maxlength="24" placeholder="Add your own" aria-label="New category"><button class="btn" type="submit">Add</button></form>
+    <div class="timerbtns"><button class="btn dark" data-act="begin">Start tracking</button><button class="btn" data-act="sample">Try sample data</button></div><p class="muted small center">Free. No account. Your data stays on this device.</p></section></main>`;
 }
 /* Gives each colour card a blue, pink or yellow glass fill. Neighbours never share a colour. */
 const TONES = ['blue', 'pink', 'yellow'], TONE_FILL = { blue: 'var(--ref-wind)', pink: 'var(--ref-pink-deep)', yellow: 'var(--ref-lime)' };
@@ -427,7 +410,6 @@ function banner() {
   if (S.sample) return box('sampleBanner', 'Sample data.', 'This is what a few weeks of tracking looks like.', '<button class="btn" data-act="clearSample">Clear it</button>');
   if (!S.sync.code && real >= 10 && now - Math.max(S.lastBackup || 0, S.backupSnooze || 0, S.firstUse || now) > 14 * 864e5) return box('backupNotice', 'Back up your data.', 'It lives only in this browser.', '<button class="btn" data-act="exportNow">Export</button>' + x('snoozeBackup'));
   if (real >= 5 && !S.asked) return box('rateNotice', 'Is this useful?', 'One tap helps a lot.', '<button class="btn" data-rate="up" aria-label="Yes, it is useful">👍</button><button class="btn" data-rate="down" aria-label="Not really">👎</button>' + x('dismissRate'));
-  if (S.seenVersion !== VERSION) return box('newNotice', 'New.', esc(WHATS_NEW), x('dismissNew'));
   if (S.visits >= 2 && !S.installDismissed && !isStandalone()) return box('installBanner', 'Keep this handy.', isIOS() ? 'In Safari, tap Share, then “Add to Home Screen”.' : 'Install it to open like an app, even offline.', (isIOS() ? '' : '<button class="btn" data-act="install">Install</button>') + x('dismissInstall'));
   return '';
 }
@@ -520,11 +502,11 @@ function settingsDialog() {
     <h3>Appearance</h3><div class="rowb"><span>Dark mode</span><button class="btn" id="themeBtn">${document.documentElement.dataset.theme === 'dark' ? 'Switch to light' : 'Switch to dark'}</button></div>
     <div class="rowb"><span>Week starts on</span><select id="weekSel"><option value="1" ${S.weekStartsOn === 1 ? 'selected' : ''}>Monday</option><option value="0" ${S.weekStartsOn === 0 ? 'selected' : ''}>Sunday</option></select></div>
     <div class="rowb"><span>Visual effects</span><select id="liteSel"><option value="auto" ${S.lite !== 'on' && S.lite !== 'off' ? 'selected' : ''}>Automatic</option><option value="off" ${S.lite === 'off' ? 'selected' : ''}>Full glass</option><option value="on" ${S.lite === 'on' ? 'selected' : ''}>Lighter, for slower phones</option></select></div>
-    <h3>Categories and weekly goals</h3><p class="muted small">Add hours per week next to a category to track a goal on the today tab.</p><div id="catList">${categoriesHtml()}</div><form id="catAdd" class="rowb"><input id="catNew" maxlength="24" placeholder="New category" aria-label="New category"><button class="btn" type="submit">Add</button></form>
+    <h3>Categories and weekly goals</h3><div id="catList">${categoriesHtml()}</div><form id="catAdd" class="rowb"><input id="catNew" maxlength="24" placeholder="New category" aria-label="New category"><button class="btn" type="submit">Add</button></form>
     <h3>Your data</h3><p class="muted small">Everything is saved in this browser only: ${S.sessions.length} sessions, ${S.papers.length} papers. Export a backup before clearing browser data or changing phone.</p>
     <div class="btns"><button class="btn" id="exportBtn">Export backup</button><button class="btn" id="importBtn">Restore backup</button><button class="btn danger" id="eraseBtn">Erase everything</button></div><input type="file" id="importFile" accept="application/json,.json" hidden>
     <h3>Sync devices</h3><div id="syncBox">${syncHtml()}</div>
-    <h3>Feedback</h3><p class="muted small">Something broken, confusing or missing? Tell us. No account needed, and nothing from your tracker is attached.</p>
+    <h3>Feedback</h3>
     <div class="btns"><button class="btn" id="feedbackBtn" data-act="feedback">Send feedback</button><a class="textbtn" target="_blank" rel="noopener noreferrer" href="${FEEDBACK_URL}">or open an issue on GitHub ↗</a></div>
     <p class="muted small">Second B Brain ${VERSION} · free and open source${COUNTER_CODE ? ' · this site counts page opens anonymously, nothing else' : ''}</p><div class="foot"><button class="btn dark" data-close>Done</button></div>`, d => {
     const refreshCats = () => { $('#catList', d).innerHTML = categoriesHtml(); };
@@ -560,7 +542,7 @@ function settingsDialog() {
       };
       r.readAsText(file);
     };
-    $('#eraseBtn', d).onclick = () => { if (!confirm('Erase every session, paper and note on this device? This cannot be undone.')) return; if (!confirm('Last check: erase everything?')) return; S = freshState(); save(); d.close(); render(); };
+    $('#eraseBtn', d).onclick = () => { if (!confirm('Erase every session, paper and note on this device? This cannot be undone.')) return; S = freshState(); save(); d.close(); render(); };
     d.addEventListener('close', () => render());
   });
 }
@@ -572,28 +554,24 @@ function addCategory(name) {
 }
 
 /* ── feedback ──────────────────────────────────────────────── */
+const sendFeedback = async o => {
+  const r = await fetch(FEEDBACK_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ contact: '', website: '', version: VERSION, where: isStandalone() ? 'installed' : 'browser' }, o)) });
+  if (!r.ok) throw new Error('send');
+};
 function feedbackDialog(mood) {
-  const moods = [['up', '👍 Like it'], ['down', '👎 Something is off'], ['idea', '💡 Idea']];
-  dialog(`<h2>Send feedback</h2><p class="lead">${mood === 'up' ? 'Glad to hear it. What do you like, or what would make it better?' : mood === 'down' ? 'Sorry about that. What got in your way?' : 'What is broken, confusing or missing?'}</p>
-    <form id="feedbackForm"><div class="category-filters" role="group" aria-label="Kind of feedback">${moods.map(([k, l]) => `<button type="button" class="category-all ${mood === k ? 'selected' : ''}" data-mood="${k}" aria-pressed="${mood === k}">${l}</button>`).join('')}</div>
-    <label class="f"><span>Your message</span><textarea id="fbText" rows="4" maxlength="2000" required placeholder="Type here…"></textarea></label>
-    <label class="f"><span>Email or handle, if you want a reply (optional)</span><input id="fbContact" maxlength="200" autocomplete="off"></label>
+  dialog(`<h2>${mood === 'down' ? 'What got in your way?' : 'Send feedback'}</h2>
+    <form id="feedbackForm"><label class="f"><span class="sr-only">Your message</span><textarea id="fbText" rows="4" maxlength="2000" required placeholder="What is broken, confusing or missing?"></textarea></label>
+    <label class="f"><span class="sr-only">Email or handle, if you want a reply</span><input id="fbContact" maxlength="200" autocomplete="off" placeholder="Email, if you want a reply (optional)"></label>
     <input id="fbSite" name="website" tabindex="-1" autocomplete="off" hidden>
-    <p class="muted small">Only what you type here is sent, plus the app version. Nothing from your tracker.</p>
+    <p class="muted small">Only what you type is sent. Nothing from your tracker.</p>
     <div class="foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn dark" type="submit">Send</button></div></form>`, d => {
-    let chosen = mood || '';
-    d.addEventListener('click', e => { const b = e.target.closest('[data-mood]'); if (!b) return; chosen = chosen === b.dataset.mood ? '' : b.dataset.mood; d.querySelectorAll('[data-mood]').forEach(o => { const on = o.dataset.mood === chosen; o.classList.toggle('selected', on); o.setAttribute('aria-pressed', on); }); });
     $('form', d).onsubmit = async e => {
       e.preventDefault();
       const text = $('#fbText', d).value.trim(); if (text.length < 3) return toast('Write a little more.');
-      const issue = FEEDBACK_URL + '?title=' + encodeURIComponent('Feedback') + '&body=' + encodeURIComponent(text + '\n\n---\nVersion ' + VERSION);
-      if (!FEEDBACK_API) { window.open(issue, '_blank', 'noopener'); d.close(); return; }
+      if (!FEEDBACK_API) { window.open(FEEDBACK_URL + '?title=' + encodeURIComponent('Feedback') + '&body=' + encodeURIComponent(text + '\n\n---\nVersion ' + VERSION), '_blank', 'noopener'); d.close(); return; }
       const btn = $('button[type=submit]', d); btn.disabled = true; btn.textContent = 'Sending…';
-      try {
-        const r = await fetch(FEEDBACK_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, mood: chosen, contact: $('#fbContact', d).value.trim(), website: $('#fbSite', d).value, version: VERSION, where: isStandalone() ? 'installed' : 'browser' }) });
-        if (!r.ok) throw new Error('send');
-        d.close(); toast('Thank you. Your feedback was sent.');
-      } catch (_) { btn.disabled = false; btn.textContent = 'Send'; toast('Could not send that. Check your connection and try again.'); }
+      try { await sendFeedback({ text, mood: mood || '', contact: $('#fbContact', d).value.trim(), website: $('#fbSite', d).value }); d.close(); toast('Sent. Thank you.'); }
+      catch (_) { btn.disabled = false; btn.textContent = 'Send'; toast('Could not send that. Check your connection and try again.'); }
     };
   });
 }
@@ -629,7 +607,7 @@ function drawRecap(r) {
 }
 function recapDialog() {
   const kind = ['month', 'year'].includes(S.period) ? S.period : 'week', r = periodRange(kind, Math.min(0, S.weekOffset || 0)), cv = drawRecap(r), name = 'second-b-brain-' + r.noun + '-' + r.from + '.png';
-  dialog(`<h2>Your ${r.noun}, as a picture</h2><p class="lead">${esc(r.sub)}. Share it or save it.</p><img class="recap-img" alt="Recap image: ${esc(hm(rangeTotal(Core.dayTotals(S.sessions), r)))} of focused time, ${esc(r.sub)}" src="${cv.toDataURL('image/png')}">
+  dialog(`<h2>Your ${r.noun}, as a picture</h2><img class="recap-img" alt="Recap image: ${esc(hm(rangeTotal(Core.dayTotals(S.sessions), r)))} of focused time, ${esc(r.sub)}" src="${cv.toDataURL('image/png')}">
     <div class="foot"><button class="btn" data-close>Close</button><button class="btn" id="recapSave">Save image</button><button class="btn dark" id="recapShare">Share</button></div>`, d => {
     const blob = () => new Promise(res => cv.toBlob(res, 'image/png'));
     const saveIt = async () => { const a = document.createElement('a'); a.href = URL.createObjectURL(await blob()); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); toast('Image saved.'); };
@@ -804,7 +782,7 @@ document.addEventListener('click', e => {
   if (b = at('[data-theme-toggle]')) { setTheme(document.documentElement.dataset.theme !== 'dark'); render(); return; }
   if (b = at('[data-period]')) { S.period = b.dataset.period; S.weekOffset = 0; save(); render(); return; }
   if (b = at('[data-month]')) { const now = today(); S.period = 'month'; S.weekOffset = (Number(b.dataset.month.slice(0, 4)) - Number(now.slice(0, 4))) * 12 + Number(b.dataset.month.slice(5)) - Number(now.slice(5, 7)); save(); render(); return; }
-  if (b = at('[data-rate]')) { S.asked = true; save(); render(); return feedbackDialog(b.dataset.rate); }
+  if (b = at('[data-rate]')) { S.asked = true; save(); render(); if (b.dataset.rate === 'down') return feedbackDialog('down'); sendFeedback({ text: 'thumbs up', mood: 'up' }).catch(() => {}); return toast('Thanks!'); }
   if (b = at('[data-paper]')) { S.paperId = b.dataset.paper; S.prompt = 0; save(); render(); window.scrollTo(0, 0); return; }
   if (b = at('[data-filter-go]')) { S.filter = b.dataset.filterGo; S.tab = 'progress'; save(); render(); return; }
   if (b = at('[data-quick-cat]')) return sessionDialog(null, today(), b.dataset.quickCat);
@@ -845,7 +823,6 @@ document.addEventListener('click', e => {
   if (act === 'exportNow') { S.lastBackup = Date.now(); save(); download('second-b-brain-backup-' + today() + '.json', JSON.stringify(S, null, 2)); render(); toast('Backup downloaded. Keep it somewhere safe.'); return; }
   if (act === 'snoozeBackup') { S.backupSnooze = Date.now(); save(); render(); return; }
   if (act === 'dismissRate') { S.asked = true; save(); render(); return; }
-  if (act === 'dismissNew') { S.seenVersion = VERSION; save(); render(); return; }
   if (act === 'feedback') return feedbackDialog('');
   if (act === 'recap') return recapDialog();
   if (act === 'clearSample') { S.sessions = S.sessions.filter(x => !x.sample); S.sample = false; save(); render(); toast('Sample data cleared. This space is yours now.'); return; }

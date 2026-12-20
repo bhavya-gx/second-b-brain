@@ -35,7 +35,7 @@ click('[data-act="sample"]'); time.sleep(.4)
 check('sample data loaded',J('S.sample && S.sessions.length>60 && S.sessions.every(x=>x.sample) && !!document.querySelector("#sampleBanner")'),J('S.sessions.length'))
 check('no sideways scroll with banner',J('document.documentElement.scrollWidth<=390'))
 click('[data-act="clearSample"]'); time.sleep(.3)
-check('sample cleared',J('!S.sample && S.sessions.length===0 && !document.querySelector("#sampleBanner") && !!document.querySelector(".first-hint")'))
+check('sample cleared',J('!S.sample && S.sessions.length===0 && !document.querySelector("#sampleBanner")'))
 # install banner on second visit
 check('no install banner on first visit',J('S.visits===1 && !document.querySelector("#installBanner")'))
 c.send('Page.reload'); time.sleep(1.3)
