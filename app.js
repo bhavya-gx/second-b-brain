@@ -3,14 +3,16 @@
 'use strict';
 const { pad, iso, today, addDays, weekStart, hm, clock } = Core;
 const KEY = 'sbb.v1';
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const FEEDBACK_URL = 'https://github.com/bhavya-gx/second-b-brain/issues/new';
 /* Optional anonymous visit counter (GoatCounter: no cookies, counts page opens only, never your sessions or notes).
    Leave empty to count nothing. Set it to your GoatCounter code to switch it on. */
 const COUNTER_CODE = '';
-/* Optional sync between devices. Empty means the app never talks to a server.
-   Set it to the address of a deployed sync-server (see sync-server/README.md) to switch sync on. */
-const SYNC_URL = window.SBB_SYNC_URL || '';
+/* Sync between devices is optional and self-hosted: each person runs their own small sync server
+   (see sync-server/README.md) and enters its address in Settings. Until they do, the app never talks to a server.
+   DEFAULT_SYNC_URL can pre-fill an address for everyone using this copy of the app; leave it empty for none. */
+const DEFAULT_SYNC_URL = '';
+const SYNC_GUIDE = 'https://github.com/bhavya-gx/second-b-brain/tree/main/sync-server#readme';
 const $ = (s, el) => (el || document).querySelector(s);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -55,7 +57,7 @@ function freshState() {
     timer: { running: false, startedAt: 0, accumulated: 0, began: 0, cat: 'learn', target: 0, paperId: '' },
     papers: STARTER_PAPERS.map((p, i) => Object.assign({ id: 'starter' + i, status: 'Not started', answers: {}, notes: [], addedAt: Date.now() }, p)),
     paperId: 'starter0', prompt: 0, drafts: {},
-    visits: 0, installDismissed: false, sample: false, lite: 'auto', deleted: {}, catsAt: 0, sync: { code: '', last: 0 }
+    visits: 0, installDismissed: false, sample: false, lite: 'auto', deleted: {}, catsAt: 0, sync: { url: '', code: '', last: 0 }
   };
 }
 function normalise(s) {
@@ -66,7 +68,7 @@ function normalise(s) {
   if (!s.categories.length) s.categories = base.categories;
   s.drafts = s.drafts || {};
   s.deleted = s.deleted && typeof s.deleted === 'object' ? s.deleted : {};
-  s.sync = Object.assign({ code: '', last: 0 }, s.sync || {});
+  s.sync = Object.assign({ url: '', code: '', last: 0 }, s.sync || {});
   return s;
 }
 let S;
@@ -480,7 +482,7 @@ function settingsDialog() {
     <h3>Categories</h3><div id="catList">${categoriesHtml()}</div><form id="catAdd" class="rowb"><input id="catNew" maxlength="24" placeholder="New category" aria-label="New category"><button class="btn" type="submit">Add</button></form>
     <h3>Your data</h3><p class="muted small">Everything is saved in this browser only: ${S.sessions.length} sessions, ${S.papers.length} papers. Export a backup before clearing browser data or changing phone.</p>
     <div class="btns"><button class="btn" id="exportBtn">Export backup</button><button class="btn" id="importBtn">Restore backup</button><button class="btn danger" id="eraseBtn">Erase everything</button></div><input type="file" id="importFile" accept="application/json,.json" hidden>
-    ${SYNC_URL ? `<h3>Sync devices</h3><div id="syncBox">${syncHtml()}</div>` : ''}
+    <h3>Sync devices</h3><div id="syncBox">${syncHtml()}</div>
     <h3>Feedback</h3><p class="muted small">Something broken, confusing or missing? Tell us. It opens a short form on GitHub; nothing from your tracker is attached.</p>
     <div class="btns"><a class="btn" id="feedbackBtn" target="_blank" rel="noopener noreferrer" href="${esc(FEEDBACK_URL + '?title=' + encodeURIComponent('Feedback: ') + '&body=' + encodeURIComponent('What happened, or what would you like?\n\n\n---\nVersion ' + VERSION + ' · ' + (matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'installed app' : 'browser')))}">Send feedback ↗</a></div>
     <p class="muted small">Second B Brain ${VERSION} · free and open source${COUNTER_CODE ? ' · this site counts page opens anonymously, nothing else' : ''}</p><div class="foot"><button class="btn dark" data-close>Done</button></div>`, d => {
@@ -490,7 +492,7 @@ function settingsDialog() {
     $('#themeBtn', d).onclick = () => { const dark = document.documentElement.dataset.theme !== 'dark'; setTheme(dark); $('#themeBtn', d).textContent = dark ? 'Switch to light' : 'Switch to dark'; };
     $('#weekSel', d).onchange = e => { S.weekStartsOn = Number(e.target.value); save(); };
     $('#liteSel', d).onchange = e => { S.lite = e.target.value; save(); applyLite(); };
-    if (SYNC_URL) wireSync(d);
+    wireSync(d);
     d.addEventListener('change', e => {
       const t = e.target;
       if (t.dataset.catColor) { CAT(t.dataset.catColor).color = t.value; save(); }
@@ -564,7 +566,7 @@ async function lookupPaper(ref) {
 }
 
 /* ── sync between devices ──────────────────────────────────── */
-/* Off unless SYNC_URL is set and you turn it on. Your data is encrypted in this browser with a key made from
+/* Off until you enter a sync server address and turn it on. Your data is encrypted in this browser with a key made from
    your sync code, so the server only ever stores scrambled text it cannot read. */
 const bytesToB64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
 const b64ToBytes = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
@@ -594,9 +596,11 @@ function mergeRemote(r) {
   snap = null; stamp(); persist();
 }
 let syncing = false, syncTimer = 0, syncAgain = false;
-function queueSync() { if (!SYNC_URL || !S.sync.code) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(true), 4000); }
+const syncUrl = () => (S && S.sync.url) || DEFAULT_SYNC_URL;
+function queueSync() { if (!syncUrl() || !S.sync.code) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(true), 4000); }
 async function syncNow(quiet) {
-  if (!SYNC_URL || !S || !S.sync.code || !window.crypto || !crypto.subtle) return false;
+  const SYNC_URL = S && syncUrl();
+  if (!SYNC_URL || !S.sync.code || !window.crypto || !crypto.subtle) return false;
   if (syncing) { syncAgain = true; return false; }
   syncing = true; let ok = false;
   try {
@@ -622,30 +626,59 @@ async function syncNow(quiet) {
   if (syncAgain) { syncAgain = false; queueSync(); }
   return ok;
 }
+/* Accepts "sync.example.com", a full address, or a pasted "address code" pair from another device. */
+function readServer(text) {
+  const parts = String(text || '').trim().split(/\s+/), raw = parts[0] || '', code = cleanCode(parts.slice(1).join(''));
+  let u; try { u = new URL(/^https?:\/\//i.test(raw) ? raw : (/^(localhost|127\.0\.0\.1)(:|\/|$)/i.test(raw) ? 'http://' : 'https://') + raw); } catch (_) { return null; }
+  const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1';
+  if (!u.hostname.includes('.') && !local) return null;
+  if (u.protocol !== 'https:' && !local) return null;
+  return { url: u.origin + (u.pathname === '/' ? '/api/sync' : u.pathname.replace(/\/+$/, '')), code: code.length >= 16 ? code : '' };
+}
+async function serverAnswers(url) {
+  try { const r = await fetch(url + '?id=' + '0'.repeat(32), { cache: 'no-store' }); return r.ok && 'data' in (await r.json()); } catch (_) { return false; }
+}
 function syncHtml() {
-  if (!S.sync.code) return `<p class="muted small">Keep your phone and laptop in step. Your data is encrypted on this device before it is sent, and only someone with your sync code can read it.</p>
+  const url = syncUrl(), host = url ? esc(url.replace(/^https?:\/\//, '')) : '';
+  const guide = `<a href="${SYNC_GUIDE}" target="_blank" rel="noopener noreferrer">How to set up your own sync server ↗</a>`;
+  if (!url) return `<p class="muted small">Keep your phone and laptop in step with your own small sync server. Your data is encrypted on this device before it is sent, so the server only ever stores scrambled text.</p>
+    <form id="syncServerForm" class="rowb"><input id="syncServer" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Your sync server address" aria-label="Sync server address"><button class="btn" type="submit">Use it</button></form>
+    <p class="muted small">${guide} It is free and takes about five minutes. Already set up on another device? Paste what “Copy setup” gave you.</p>`;
+  if (!S.sync.code) return `<p class="muted small">Server: <b>${host}</b>${S.sync.url ? ' · <button class="textbtn" id="syncForget">Change</button>' : ''}</p>
     <div class="btns"><button class="btn" id="syncStart">Turn on sync</button></div>
     <form id="syncJoin" class="rowb"><input id="syncCode" maxlength="40" autocomplete="off" autocapitalize="characters" placeholder="Have a code from another device?" aria-label="Sync code"><button class="btn" type="submit">Connect</button></form>`;
-  return `<p class="muted small">Sync is on${S.sync.last ? ' · last synced ' + new Date(S.sync.last).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''}. Enter this code on your other device. Keep it private: anyone with it can read your data.</p>
+  return `<p class="muted small">Sync is on${S.sync.last ? ' · last synced ' + new Date(S.sync.last).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''} · ${host}. Use this code on your other device. Keep it private: anyone with it can read your data.</p>
     <p class="sync-code selectable" id="syncShown">${esc(showCode(S.sync.code))}</p>
-    <div class="btns"><button class="btn" id="syncCopy">Copy code</button><button class="btn" id="syncGo">Sync now</button><button class="btn danger" id="syncOff">Turn off on this device</button></div>`;
+    <div class="btns"><button class="btn" id="syncCopy">Copy setup</button><button class="btn" id="syncGo">Sync now</button><button class="btn danger" id="syncOff">Turn off on this device</button></div>`;
 }
 function wireSync(d) {
   const box = $('#syncBox', d), redraw = () => { box.innerHTML = syncHtml(); };
   const begin = async code => {
     if (S.sample) { S.sessions = S.sessions.filter(x => !x.sample); S.sample = false; }
-    S.sync = { code, last: 0 }; save(); redraw();
+    S.sync.code = code; S.sync.last = 0; syncKeyCache = null; save(); redraw();
     const ok = await syncNow(false); redraw(); if (ok) toast('Sync is on.');
   };
   box.addEventListener('click', e => {
     const id = (e.target.closest('button') || {}).id;
     if (id === 'syncStart') begin(newSyncCode());
     if (id === 'syncGo') syncNow(false).then(ok => { redraw(); if (ok) toast('Synced.'); });
-    if (id === 'syncCopy') (navigator.clipboard ? navigator.clipboard.writeText(showCode(S.sync.code)) : Promise.reject()).then(() => toast('Code copied.'), () => toast('Select the code and copy it.'));
-    if (id === 'syncOff') { if (!confirm('Stop syncing on this device? Your data stays here, and your other devices keep theirs.')) return; S.sync = { code: '', last: 0 }; syncKeyCache = null; persist(); redraw(); }
+    if (id === 'syncCopy') { const text = syncUrl() + ' ' + showCode(S.sync.code); (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast('Copied. Paste it into Settings on your other device.'), () => toast('Select the code and copy it.')); }
+    if (id === 'syncOff') { if (!confirm('Stop syncing on this device? Your data stays here, and your other devices keep theirs.')) return; S.sync.code = ''; S.sync.last = 0; syncKeyCache = null; persist(); redraw(); }
+    if (id === 'syncForget') { S.sync = { url: '', code: '', last: 0 }; syncKeyCache = null; persist(); redraw(); }
   });
-  box.addEventListener('submit', e => {
-    e.preventDefault(); const code = cleanCode($('#syncCode', d).value);
+  box.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (e.target.id === 'syncServerForm') {
+      const got = readServer($('#syncServer', d).value);
+      if (!got) return toast('Enter the address of your sync server, starting with https://');
+      const btn = $('button', e.target); btn.disabled = true; btn.textContent = 'Checking…';
+      const ok = await serverAnswers(got.url);
+      if (!ok) { btn.disabled = false; btn.textContent = 'Use it'; return toast('No sync server answered at that address.'); }
+      S.sync = { url: got.url, code: '', last: 0 }; persist(); redraw();
+      if (got.code) begin(got.code);
+      return;
+    }
+    const code = cleanCode($('#syncCode', d).value);
     if (code.length < 16) return toast('That code looks too short.');
     begin(code);
   });

@@ -1,7 +1,7 @@
 """Checks for sample data, install banner, undo, lighter mode, timer cue, paper lookup and sync.
-Needs Chrome on --remote-debugging-port=9333, the app on :8766 and tests/mock_sync.py on :8767.
+Needs Chrome on --remote-debugging-port=9333 and the app on :8766. Starts sync-server/server.py itself on :8767.
 Paper lookup needs the internet; pass --offline to skip it."""
-import sys,os,json,time
+import sys,os,json,time,subprocess,tempfile,glob,urllib.request
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); from cdp import CDP
 URL='http://127.0.0.1:8766/'; c=CDP(9333); fails=[]
 def check(name,cond,extra=''):
@@ -11,7 +11,16 @@ J=c.js
 click=lambda sel:J(f'(()=>{{const e=document.querySelector({json.dumps(sel)});if(!e)return "missing";e.click();return "ok"}})()')
 c.send('Emulation.setDeviceMetricsOverride',{'width':390,'height':797,'deviceScaleFactor':2,'mobile':True})
 c.send('Page.enable'); c.send('Runtime.enable'); c.send('Network.enable'); c.send('Network.setCacheDisabled',{'cacheDisabled':True})
-c.send('Page.addScriptToEvaluateOnNewDocument',{'source':'window.SBB_SYNC_URL="http://127.0.0.1:8767/api/sync";'})
+HERE=os.path.dirname(os.path.abspath(__file__)); DATA=tempfile.mkdtemp(prefix='sbb-sync-')
+srv=subprocess.Popen([sys.executable,os.path.join(HERE,'..','sync-server','server.py')],env=dict(os.environ,PORT='8767',HOST='127.0.0.1',DATA_DIR=DATA,ALLOWED_ORIGINS='http://127.0.0.1:8766'))
+import atexit; atexit.register(srv.terminate); time.sleep(1)
+SYNC='http://127.0.0.1:8767/api/sync'
+def useServer(text):
+    J(f'document.querySelector("#syncServer").value={json.dumps(text)};document.querySelector("#syncServerForm").requestSubmit();1')
+    for _ in range(20):
+        time.sleep(.25)
+        if J('!!S.sync.url'): return True
+    return False
 def fresh():
     c.send('Storage.clearDataForOrigin',{'origin':URL[:-1],'storageTypes':'all'}); c.send('Page.navigate',{'url':URL}); time.sleep(1.5)
 fresh()
@@ -47,7 +56,7 @@ J('(()=>{const s=document.querySelector("#liteSel");s.value="on";s.dispatchEvent
 check('lighter mode on',J('document.documentElement.hasAttribute("data-lite") && getComputedStyle(document.querySelector(".card")).backdropFilter==="none"'),J('getComputedStyle(document.querySelector(".card")).backdropFilter'))
 J('(()=>{const s=document.querySelector("#liteSel");s.value="off";s.dispatchEvent(new Event("change",{bubbles:true}))})()')
 check('lighter mode off',J('!document.documentElement.hasAttribute("data-lite")'))
-check('feedback + sync sections present',J('!!document.querySelector("#feedbackBtn") && !!document.querySelector("#syncStart")'))
+check('feedback + sync sections present, sync off',J('!!document.querySelector("#feedbackBtn") && !!document.querySelector("#syncServerForm") && !S.sync.url && !document.querySelector("#syncStart")'))
 J('document.querySelectorAll("dialog").forEach(d=>d.close());1')
 # timer cue
 click('[data-tab="focus"]'); J('S.timer.target=25;save();render();1'); click('#pauseBtn'); time.sleep(.3)
@@ -66,17 +75,30 @@ if '--offline' not in sys.argv:
         check(f'lookup {ref[:22]}',J('document.querySelector("#pTitle").value').lower()==expect.lower() and bool(J('document.querySelector("#pAuthors").value')) and int(J('document.querySelector("#pYear").value') or 0)>1990,J('JSON.stringify([document.querySelector("#pTitle").value,document.querySelector("#pAuthors").value,document.querySelector("#pYear").value,document.querySelector("#pLookupState").textContent])'))
         J('document.querySelectorAll("dialog").forEach(d=>d.close());1')
 # sync: device A
-click('[data-act="settings"]'); time.sleep(.3); click('#syncStart')
+check('server pieces: address parsing',J('''(()=>{const a=readServer("sync.example.com"),b=readServer("https://x.example.org/custom/path/"),c=readServer("http://evil.example.com"),d=readServer("not a url"),e=readServer("https://s.example.com/api/sync ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2");return a.url==="https://sync.example.com/api/sync"&&b.url==="https://x.example.org/custom/path"&&c===null&&d===null&&e.code==="ABCDEFGHJKMNPQRSTUVWXYZ2"})()'''))
+click('[data-act="settings"]'); time.sleep(.3)
+J('document.querySelector("#syncServer").value="http://127.0.0.1:8799";document.querySelector("#syncServerForm").requestSubmit();1'); time.sleep(1.5)
+check('wrong address is refused',J('!S.sync.url && /No sync server/.test(document.querySelector("#toast").textContent)'),J('document.querySelector("#toast").textContent'))
+check('server address accepted',useServer('127.0.0.1:8767') and J('S.sync.url')==SYNC,J('S.sync.url'))
+click('#syncStart')
 for _ in range(30):
     time.sleep(.3)
     if J('S.sync.last>0'): break
 code=J('S.sync.code'); check('device A synced',J('S.sync.last>0') and len(code)==24,code)
-stored=json.loads(J('fetch("http://127.0.0.1:8767/dump").then(r=>r.json()).then(JSON.stringify)'))
-check('server holds only scrambled text',len(stored)>=1 and 'keep me' not in json.dumps(stored) and 'sessions' not in json.dumps(stored),json.dumps(stored)[:200])
+files=glob.glob(os.path.join(DATA,'*.txt')); stored=''.join(open(f).read() for f in files)
+check('server holds one file of scrambled text',len(files)==1 and len(stored)>200 and 'keep me' not in stored and 'sessions' not in stored,str(files))
+setup=SYNC+' '+J('showCode(S.sync.code)')
+def hdr(origin):
+    r=urllib.request.urlopen(urllib.request.Request(SYNC+'?id='+'0'*32,headers={'Origin':origin})); return r.headers.get('Access-Control-Allow-Origin')
+check('server only answers the allowed app address',hdr('http://127.0.0.1:8766')=='http://127.0.0.1:8766' and hdr('https://elsewhere.example')is None)
+def post(body):
+    try: return urllib.request.urlopen(urllib.request.Request(SYNC,data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})).status
+    except urllib.error.HTTPError as e: return e.code
+check('server rejects bad ids, bad data and stale versions',post({'id':'../etc','data':'AAAA'})==400 and post({'id':'0'*32,'data':'<script>'})==400 and post({'id':os.path.basename(files[0])[:-4],'data':'AAAA','version':'stale'})==409)
 stateA=J('localStorage.getItem("sbb.v1")')
 # device B: empty browser, joins with the code
 fresh(); click('[data-act="begin"]'); time.sleep(.3); click('[data-act="settings"]'); time.sleep(.3)
-J(f'document.querySelector("#syncCode").value={json.dumps(code.lower()[:4]+"-"+code[4:])};document.querySelector("#syncJoin").requestSubmit();1')
+useServer(setup)  # one paste: address + code
 for _ in range(30):
     time.sleep(.3)
     if J('S.sync.last>0'): break

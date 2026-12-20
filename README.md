@@ -30,7 +30,7 @@ There is nothing to build and nothing to install: it is plain HTML, CSS and Java
 
 - Saved in this browser's storage only. There is no tracking and no account.
 - The only time the app contacts another service is when you ask it to: **Fill in** on the add-paper form sends that DOI or arXiv id to Crossref or DataCite to fetch the title and authors.
-- Sync between devices is optional and off by default. It needs the small server in `sync-server/`, and encrypts everything in your browser before sending it. See `sync-server/README.md`.
+- Sync between devices is optional, off by default and self-hosted: you run your own small server from `sync-server/` and enter its address in **Settings → Sync devices**. Everything is encrypted in your browser before it is sent. See [sync-server/README.md](sync-server/README.md).
 - Clearing your browser data, or deleting the installed app, deletes your history. Use **Settings → Export backup** first, and **Restore backup** to bring it back or move to another device.
 - Each device keeps its own copy. There is no sync between devices yet.
 
