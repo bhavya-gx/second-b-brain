@@ -3,7 +3,11 @@
 'use strict';
 const { pad, iso, today, addDays, weekStart, hm, clock } = Core;
 const KEY = 'sbb.v1';
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
+const FEEDBACK_URL = 'https://github.com/bhavya-gx/second-b-brain/issues/new';
+/* Optional anonymous visit counter (GoatCounter: no cookies, counts page opens only, never your sessions or notes).
+   Leave empty to count nothing. Set it to your GoatCounter code to switch it on. */
+const COUNTER_CODE = '';
 const $ = (s, el) => (el || document).querySelector(s);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -388,7 +392,9 @@ function settingsDialog() {
     <h3>Categories</h3><div id="catList">${categoriesHtml()}</div><form id="catAdd" class="rowb"><input id="catNew" maxlength="24" placeholder="New category" aria-label="New category"><button class="btn" type="submit">Add</button></form>
     <h3>Your data</h3><p class="muted small">Everything is saved in this browser only: ${S.sessions.length} sessions, ${S.papers.length} papers. Export a backup before clearing browser data or changing phone.</p>
     <div class="btns"><button class="btn" id="exportBtn">Export backup</button><button class="btn" id="importBtn">Restore backup</button><button class="btn danger" id="eraseBtn">Erase everything</button></div><input type="file" id="importFile" accept="application/json,.json" hidden>
-    <p class="muted small">Second B Brain ${VERSION} · free and open source</p><div class="foot"><button class="btn dark" data-close>Done</button></div>`, d => {
+    <h3>Feedback</h3><p class="muted small">Something broken, confusing or missing? Tell us. It opens a short form on GitHub; nothing from your tracker is attached.</p>
+    <div class="btns"><a class="btn" id="feedbackBtn" target="_blank" rel="noopener noreferrer" href="${esc(FEEDBACK_URL + '?title=' + encodeURIComponent('Feedback: ') + '&body=' + encodeURIComponent('What happened, or what would you like?\n\n\n---\nVersion ' + VERSION + ' · ' + (matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'installed app' : 'browser')))}">Send feedback ↗</a></div>
+    <p class="muted small">Second B Brain ${VERSION} · free and open source${COUNTER_CODE ? ' · this site counts page opens anonymously, nothing else' : ''}</p><div class="foot"><button class="btn dark" data-close>Done</button></div>`, d => {
     const refreshCats = () => { $('#catList', d).innerHTML = categoriesHtml(); };
     const ib = $('#installBtn', d);
     if (ib) ib.onclick = async () => { if (installEvent) { installEvent.prompt(); installEvent = null; } else toast('Use your browser menu: “Install app” or “Add to Home Screen”.'); };
@@ -515,6 +521,7 @@ window.addEventListener('storage', e => { if (e.key === KEY && e.newValue && !do
 document.addEventListener('toggle', e => { const t = e.target, k = t.classList && (t.classList.contains('session-details') ? 'openSessions' : t.classList.contains('paper-library') ? 'openLibrary' : t.classList.contains('research-next') ? 'openNotes' : ''); if (k) { S[k] = t.open; save(); } }, true);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 
+if (COUNTER_CODE && location.protocol === 'https:') { const g = document.createElement('script'); g.async = true; g.src = 'https://gc.zgo.at/count.js'; g.dataset.goatcounter = 'https://' + COUNTER_CODE + '.goatcounter.com/count'; document.head.appendChild(g); }
 S = load();
 render();
 setInterval(tick, 1000);
