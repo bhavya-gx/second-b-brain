@@ -65,6 +65,4 @@ To pre-fill your server for everyone who uses your copy of the app, set `DEFAULT
 - Stored files are never deleted automatically. To wipe one device group, delete its file
   (Python/Docker: in `data/`; Vercel: in the Blob store under `sbb/`).
 - Back up the `data/` folder if you rely on it. Every device also keeps its own full copy.
-- The Python server is what the app's automated tests run against. The Vercel function uses the
-  same request format but has not been tested on a live Vercel deployment yet; try it with two
-  devices before relying on it.
+- The Python server is what the app's automated tests run against. The Vercel function has been checked on a live deployment with two devices syncing through it.
