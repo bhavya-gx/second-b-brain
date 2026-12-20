@@ -3,11 +3,14 @@
 'use strict';
 const { pad, iso, today, addDays, weekStart, hm, clock } = Core;
 const KEY = 'sbb.v1';
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const FEEDBACK_URL = 'https://github.com/bhavya-gx/second-b-brain/issues/new';
 /* Optional anonymous visit counter (GoatCounter: no cookies, counts page opens only, never your sessions or notes).
    Leave empty to count nothing. Set it to your GoatCounter code to switch it on. */
 const COUNTER_CODE = '';
+/* Optional sync between devices. Empty means the app never talks to a server.
+   Set it to the address of a deployed sync-server (see sync-server/README.md) to switch sync on. */
+const SYNC_URL = window.SBB_SYNC_URL || '';
 const $ = (s, el) => (el || document).querySelector(s);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -51,7 +54,8 @@ function freshState() {
     sessions: [],
     timer: { running: false, startedAt: 0, accumulated: 0, began: 0, cat: 'learn', target: 0, paperId: '' },
     papers: STARTER_PAPERS.map((p, i) => Object.assign({ id: 'starter' + i, status: 'Not started', answers: {}, notes: [], addedAt: Date.now() }, p)),
-    paperId: 'starter0', prompt: 0, drafts: {}
+    paperId: 'starter0', prompt: 0, drafts: {},
+    visits: 0, installDismissed: false, sample: false, lite: 'auto', deleted: {}, catsAt: 0, sync: { code: '', last: 0 }
   };
 }
 function normalise(s) {
@@ -61,6 +65,8 @@ function normalise(s) {
   s.papers.forEach(p => { p.answers = p.answers || {}; p.notes = p.notes || []; p.status = STATUSES.includes(p.status) ? p.status : 'Not started'; });
   if (!s.categories.length) s.categories = base.categories;
   s.drafts = s.drafts || {};
+  s.deleted = s.deleted && typeof s.deleted === 'object' ? s.deleted : {};
+  s.sync = Object.assign({ code: '', last: 0 }, s.sync || {});
   return s;
 }
 let S;
@@ -69,10 +75,26 @@ function load() {
   try { const raw = localStorage.getItem(KEY); if (raw) { const v = JSON.parse(raw); if (Core.validState(v)) return normalise(v); } } catch (_) {}
   return freshState();
 }
-function save() {
+/* Every session and paper carries `u`, the time it last changed, and removed ones leave a dated entry in S.deleted.
+   That is what lets two devices merge their histories without losing or resurrecting anything. */
+let snap = null, snapCats = '';
+function stamp() {
+  const now = Date.now(), next = {};
+  for (const kind of ['sessions', 'papers']) for (const x of S[kind]) {
+    const u = x.u || 0; delete x.u; const j = JSON.stringify(x), k = kind[0] + x.id; x.u = u; next[k] = j;
+    if (snap && snap[k] !== j) x.u = now;
+    if (S.deleted[k] && x.u > S.deleted[k]) delete S.deleted[k];
+  }
+  if (snap) for (const k in snap) if (!(k in next)) S.deleted[k] = now;
+  const cats = JSON.stringify(S.categories);
+  if (snap && cats !== snapCats) S.catsAt = now;
+  snap = next; snapCats = cats;
+}
+function persist() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); storageOK = true; }
   catch (_) { if (storageOK) toast('Could not save in this browser. Export a backup from Settings.'); storageOK = false; }
 }
+function save() { stamp(); persist(); queueSync(); }
 const CAT = id => S.categories.find(c => c.id === id) || { id: '', name: 'other', color: '#8a8f9c' };
 const catOptions = sel => S.categories.map(c => `<option value="${esc(c.id)}" ${c.id === sel ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
 const paper = id => S.papers.find(p => p.id === id);
@@ -81,7 +103,13 @@ const paperMs = id => S.sessions.reduce((n, x) => n + (x.paperId === id ? x.ms :
 
 /* ── small UI helpers ──────────────────────────────────────── */
 let toastTimer;
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2600); }
+let toastUndo = null;
+function toast(msg, undo) {
+  const t = $('#toast'); toastUndo = undo || null;
+  t.textContent = msg; t.classList.toggle('has-undo', !!undo);
+  if (undo) { const b = document.createElement('button'); b.type = 'button'; b.className = 'textbtn'; b.dataset.act = 'undo'; b.textContent = 'Undo'; t.append(' ', b); }
+  t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.classList.remove('on'); toastUndo = null; }, undo ? 7000 : 2600);
+}
 function dialog(html, onOpen) {
   const d = document.createElement('dialog');
   d.innerHTML = `<div class="dlg">${html}</div>`; document.body.appendChild(d);
@@ -100,8 +128,35 @@ function download(name, text) {
 /* ── timer ─────────────────────────────────────────────────── */
 const timerMs = () => S.timer.accumulated + (S.timer.running ? Date.now() - S.timer.startedAt : 0);
 const timerActive = () => S.timer.running || S.timer.accumulated > 0;
+let audioCtx = null;
+function chime() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    [[660, 0], [880, 0.18], [1320, 0.36]].forEach(([f, at]) => {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t0 = audioCtx.currentTime + at;
+      o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.18, t0 + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.55);
+      o.connect(g); g.connect(audioCtx.destination); o.start(t0); o.stop(t0 + 0.6);
+    });
+  } catch (_) {}
+}
+/* Called once when a session passes its ring target: a chime, a buzz, and a notification if you allowed them. */
+function targetReached() {
+  const t = S.timer, text = t.target + ' minutes of ' + CAT(t.cat).name + ' done. Keep going or finish.';
+  chime();
+  try { if (navigator.vibrate && navigator.userActivation && navigator.userActivation.hasBeenActive) navigator.vibrate([200, 100, 200]); } catch (_) {}
+  toast('Target reached. Keep going or finish.');
+  try {
+    if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
+      const opts = { body: text, icon: 'icons/icon-192.png', tag: 'sbb-target' };
+      if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.ready.then(r => r.showNotification('Target reached', opts)).catch(() => {});
+      else new Notification('Target reached', opts);
+    }
+  } catch (_) {}
+}
 function startFocus(cat, paperId) {
   const t = S.timer;
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); } catch (_) {}
   if (timerActive()) {
     if (!t.running) { t.running = true; t.startedAt = Date.now(); }
   } else {
@@ -140,6 +195,8 @@ function tick() {
     const st = $('#ringStatus');
     if (st) st.textContent = t.target ? (ms >= t.target * 60000 ? 'Target reached' : t.target + ' min session') : 'Elapsed time';
   }
+  const tm = S.timer;
+  if (tm.running && tm.target && !tm.cued && timerMs() >= tm.target * 60000) { tm.cued = true; persist(); targetReached(); }
   document.title = S.timer.running ? clock(timerMs()) + ' · Second B Brain' : 'Second B Brain';
 }
 
@@ -171,7 +228,7 @@ function focusCard() {
     ${p && active ? `<p class="muted small reading">Reading: ${esc(p.title)}</p>` : ''}
     <div class="f timer-category"><label for="focusCategory">Category</label><select id="focusCategory" class="${cc(t.cat)}" ${active ? 'disabled' : ''}>${catOptions(t.cat)}</select></div>
     <div class="timerbtns"><button class="btn ${active ? 'soft' : 'dark'}" id="pauseBtn" data-act="${t.running ? 'pause' : 'start'}">${t.running ? I.pause + ' Pause' : I.play + (active ? ' Resume' : ' Start focus')}</button>${active ? `<button class="btn dark" id="stopBtn" data-act="finish">${I.check} Finish</button>` : ''}</div>
-    <details class="timer-more"><summary>Options${t.target ? ' · ' + t.target + ' min' : ''}</summary><div class="f"><label for="focusTarget">Ring target (optional)</label><select id="focusTarget">${[[0, 'Open session'], [25, '25 minutes'], [30, '30 minutes'], [45, '45 minutes'], [60, '60 minutes'], [90, '90 minutes']].map(([n, l]) => `<option value="${n}" ${t.target === n ? 'selected' : ''}>${l}</option>`).join('')}</select></div><p class="muted small">The timer keeps running until you finish.</p>${active ? '<button class="textbtn" id="resetBtn" data-act="discard">Discard this session</button>' : ''}</details>
+    <details class="timer-more"><summary>Options${t.target ? ' · ' + t.target + ' min' : ''}</summary><div class="f"><label for="focusTarget">Ring target (optional)</label><select id="focusTarget">${[[0, 'Open session'], [25, '25 minutes'], [30, '30 minutes'], [45, '45 minutes'], [60, '60 minutes'], [90, '90 minutes']].map(([n, l]) => `<option value="${n}" ${t.target === n ? 'selected' : ''}>${l}</option>`).join('')}</select></div><p class="muted small">The timer keeps running until you finish. With a target set, it chimes when you get there.</p>${'Notification' in window && Notification.permission === 'default' ? '<button class="textbtn" data-act="allowNotify">Also notify me when I am in another app</button>' : ''}${active ? '<button class="textbtn" id="resetBtn" data-act="discard">Discard this session</button>' : ''}</details>
   </section>`;
 }
 function allocation(from, to, f) {
@@ -209,6 +266,7 @@ function focusScreen() {
   const active = Object.keys(totals).filter(k => totals[k] > 0).length;
   return `<main class="today-shell view-stage view-enter"><div id="deepFocus">${focusCard()}</div>
     <div class="today-main"><section class="card capture"><div class="rowb"><h2>What did you do?</h2><button class="textbtn" data-act="history">History</button></div>
+      ${S.sessions.length ? '' : '<p class="muted small first-hint">New here? Start the timer above, or type what you did below, like “45 mins reading”.</p>'}
       <form id="smartLogForm"><label class="sr-only" for="smartLogText">What did you do, and for how long?</label>
       <textarea id="smartLogText" rows="2" maxlength="300" placeholder="e.g. 45 mins reading, or 2-4pm build">${esc(draft)}</textarea>
       <div class="rowb"><span class="muted small"><span id="logHint">${mins ? '= ' + hm(mins * 60000) : ''}</span> Time and category are picked up automatically.</span><button class="btn dark" type="submit">Log it</button></div>
@@ -312,7 +370,7 @@ function welcome() {
     <section class="card capture"><div class="rowb"><h2>What do you want to track?</h2></div><p class="muted small">Keep the ones you like, tap to remove the rest, or add your own. You can change them later in Settings.</p>
     <div class="category-filters" id="welcomeCats">${S.categories.map(c => `<button class="${cc(c.id)} selected" data-toggle-cat="${esc(c.id)}" aria-pressed="true">${esc(c.name)}</button>`).join('')}</div>
     <form id="welcomeAdd" class="rowb"><input id="welcomeNew" maxlength="24" placeholder="Add your own, e.g. writing" aria-label="New category"><button class="btn" type="submit">Add</button></form>
-    <div class="timerbtns"><button class="btn dark" data-act="begin">Start tracking</button></div><p class="muted small center">Free. No account. Your data stays on this device.</p></section></main>`;
+    <div class="timerbtns"><button class="btn dark" data-act="begin">Start tracking</button><button class="btn" data-act="sample">Try it with sample data</button></div><p class="muted small center">Free. No account. Your data stays on this device.</p></section></main>`;
 }
 /* Gives each colour card a blue, pink or yellow glass fill. Neighbours never share a colour. */
 const TONES = ['blue', 'pink', 'yellow'], TONE_FILL = { blue: 'var(--ref-wind)', pink: 'var(--ref-pink-deep)', yellow: 'var(--ref-lime)' };
@@ -323,10 +381,22 @@ function paintTones() {
     el.dataset.tone = tone; el.style.setProperty('--ref-fill', TONE_FILL[tone]);
   });
 }
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || !!navigator.standalone;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
+function banner() {
+  if (S.sample) return `<aside class="connect-prompt" id="sampleBanner"><div><b>You are looking at sample data</b><p>This is what a few weeks of tracking looks like. Clear it when you are ready to start your own.</p></div><button class="btn" data-act="clearSample">Clear it and start fresh</button></aside>`;
+  if (S.visits >= 2 && !S.installDismissed && !isStandalone()) return `<aside class="connect-prompt" id="installBanner"><div><b>Keep this handy</b><p>${isIOS() ? 'In Safari, tap Share, then “Add to Home Screen”. It opens like an app and works offline.' : 'Install it to open like an app, even offline.'}</p></div>${isIOS() ? '' : '<button class="btn" data-act="install">Install</button>'}<button class="textbtn" data-act="dismissInstall">${isIOS() ? 'Got it' : 'Not now'}</button></aside>`;
+  return '';
+}
+function applyLite() {
+  let lite = S.lite === 'on';
+  try { if (S.lite !== 'on' && S.lite !== 'off') lite = matchMedia('(prefers-reduced-motion: reduce)').matches || (navigator.deviceMemory > 0 && navigator.deviceMemory <= 2); } catch (_) {}
+  if (lite) document.documentElement.dataset.lite = ''; else delete document.documentElement.dataset.lite;
+}
 function render() {
   const app = $('#app');
   if (!S.onboarded) { app.innerHTML = welcome(); paintTones(); return; }
-  app.innerHTML = nav() + (S.tab === 'research' ? researchScreen() : S.tab === 'progress' ? progressScreen() : focusScreen());
+  app.innerHTML = nav() + banner() + (S.tab === 'research' ? researchScreen() : S.tab === 'progress' ? progressScreen() : focusScreen());
   paintTones();
   const hs = $('#hmScroll'); if (hs) hs.scrollLeft = hs.scrollWidth;
   tick();
@@ -355,12 +425,13 @@ function sessionDialog(existing, date, cat) {
       save(); d.close(); document.querySelectorAll('dialog').forEach(o => o.close()); render(); toast('Saved.');
     };
     const del = $('#sDelete', d);
-    if (del) del.onclick = () => { if (!confirm('Delete this session? This cannot be undone.')) return; S.sessions = S.sessions.filter(o => o.id !== existing.id); save(); d.close(); document.querySelectorAll('dialog').forEach(o => o.close()); render(); toast('Session deleted.'); };
+    if (del) del.onclick = () => { const at = S.sessions.indexOf(existing); S.sessions = S.sessions.filter(o => o.id !== existing.id); save(); d.close(); document.querySelectorAll('dialog').forEach(o => o.close()); render(); toast('Session deleted.', () => { S.sessions.splice(Math.max(0, at), 0, existing); save(); render(); }); };
   });
 }
 function paperDialog(existing) {
   const p = existing || {};
   dialog(`<h2>${existing ? 'Edit paper' : 'Add a paper'}</h2><form id="paperForm">
+    ${existing ? '' : `<label class="f"><span>Paste a DOI or arXiv link to fill this in</span><div class="lookup"><input id="pRef" maxlength="300" placeholder="DOI or arXiv link" autocomplete="off"><button class="btn" type="button" id="pLookup">Fill in</button></div></label><p class="muted small" id="pLookupState">Looks the paper up on Crossref or DataCite. Or just type the details below.</p>`}
     <label class="f"><span>Title</span><input id="pTitle" maxlength="300" value="${esc(p.title || '')}" required></label>
     <label class="f"><span>Authors</span><input id="pAuthors" maxlength="300" value="${esc(p.authors || '')}" placeholder="e.g. Keshav, S."></label>
     <div class="grid2"><label class="f"><span>Year</span><input id="pYear" type="number" min="1600" max="2100" value="${esc(p.year || '')}" inputmode="numeric"></label><label class="f"><span>Topic</span><input id="pTopic" maxlength="60" value="${esc(p.topic || '')}"></label></div>
@@ -371,11 +442,27 @@ function paperDialog(existing) {
       const next = { title: $('#pTitle', d).value.trim(), authors: $('#pAuthors', d).value.trim(), year: Number($('#pYear', d).value) || '', topic: $('#pTopic', d).value.trim(), link: $('#pLink', d).value.trim() };
       if (!next.title) return;
       if (existing) Object.assign(existing, next);
-      else { const n = Object.assign({ id: uid(), status: 'Not started', answers: {}, notes: [], addedAt: Date.now() }, next); S.papers.push(n); S.paperId = n.id; S.prompt = 0; }
+      else { const n = Object.assign({ id: uid(), status: 'Not started', answers: {}, notes: [], addedAt: Date.now(), venue: d.dataset.venue || '' }, next); S.papers.push(n); S.paperId = n.id; S.prompt = 0; }
       save(); d.close(); render(); toast(existing ? 'Paper updated.' : 'Added to your library.');
     };
+    const look = $('#pLookup', d);
+    if (look) {
+      const run = async () => {
+        const state = $('#pLookupState', d), ref = Core.parsePaperRef($('#pRef', d).value);
+        if (!ref) { state.textContent = 'That does not look like a DOI or an arXiv link.'; return; }
+        state.textContent = 'Looking it up…'; look.disabled = true;
+        try {
+          const p = await lookupPaper(ref);
+          $('#pTitle', d).value = p.title; $('#pAuthors', d).value = p.authors; $('#pYear', d).value = p.year || ''; $('#pLink', d).value = p.link; d.dataset.venue = p.venue || '';
+          state.textContent = 'Found it. Check the details, then save.';
+        } catch (_) { state.textContent = 'Could not find that paper. You can still type the details below.'; }
+        look.disabled = false;
+      };
+      look.onclick = run;
+      $('#pRef', d).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); run(); } });
+    }
     const del = $('#pDelete', d);
-    if (del) del.onclick = () => { if (!confirm('Remove this paper and its notes? Time you tracked on it stays in your history.')) return; S.papers = S.papers.filter(o => o.id !== existing.id); if (S.paperId === existing.id) S.paperId = (S.papers[0] || {}).id || ''; save(); d.close(); render(); toast('Paper removed.'); };
+    if (del) del.onclick = () => { const at = S.papers.indexOf(existing), was = S.paperId; S.papers = S.papers.filter(o => o.id !== existing.id); if (S.paperId === existing.id) S.paperId = (S.papers[0] || {}).id || ''; save(); d.close(); render(); toast('Paper and its notes removed.', () => { S.papers.splice(Math.max(0, at), 0, existing); S.paperId = was; save(); render(); }); };
   });
 }
 function categoriesHtml() {
@@ -389,9 +476,11 @@ function settingsDialog() {
     <h3>Install the app</h3>${standalone ? '<p class="muted small">Installed. You are using the app version.</p>' : ios ? '<p class="muted small">On iPhone or iPad: open this page in Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>.</p>' : `<p class="muted small">Install it like an app. It also works offline.</p><button class="btn" id="installBtn">Install Second B Brain</button>`}
     <h3>Appearance</h3><div class="rowb"><span>Dark mode</span><button class="btn" id="themeBtn">${document.documentElement.dataset.theme === 'dark' ? 'Switch to light' : 'Switch to dark'}</button></div>
     <div class="rowb"><span>Week starts on</span><select id="weekSel"><option value="1" ${S.weekStartsOn === 1 ? 'selected' : ''}>Monday</option><option value="0" ${S.weekStartsOn === 0 ? 'selected' : ''}>Sunday</option></select></div>
+    <div class="rowb"><span>Visual effects</span><select id="liteSel"><option value="auto" ${S.lite !== 'on' && S.lite !== 'off' ? 'selected' : ''}>Automatic</option><option value="off" ${S.lite === 'off' ? 'selected' : ''}>Full glass</option><option value="on" ${S.lite === 'on' ? 'selected' : ''}>Lighter, for slower phones</option></select></div>
     <h3>Categories</h3><div id="catList">${categoriesHtml()}</div><form id="catAdd" class="rowb"><input id="catNew" maxlength="24" placeholder="New category" aria-label="New category"><button class="btn" type="submit">Add</button></form>
     <h3>Your data</h3><p class="muted small">Everything is saved in this browser only: ${S.sessions.length} sessions, ${S.papers.length} papers. Export a backup before clearing browser data or changing phone.</p>
     <div class="btns"><button class="btn" id="exportBtn">Export backup</button><button class="btn" id="importBtn">Restore backup</button><button class="btn danger" id="eraseBtn">Erase everything</button></div><input type="file" id="importFile" accept="application/json,.json" hidden>
+    ${SYNC_URL ? `<h3>Sync devices</h3><div id="syncBox">${syncHtml()}</div>` : ''}
     <h3>Feedback</h3><p class="muted small">Something broken, confusing or missing? Tell us. It opens a short form on GitHub; nothing from your tracker is attached.</p>
     <div class="btns"><a class="btn" id="feedbackBtn" target="_blank" rel="noopener noreferrer" href="${esc(FEEDBACK_URL + '?title=' + encodeURIComponent('Feedback: ') + '&body=' + encodeURIComponent('What happened, or what would you like?\n\n\n---\nVersion ' + VERSION + ' · ' + (matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'installed app' : 'browser')))}">Send feedback ↗</a></div>
     <p class="muted small">Second B Brain ${VERSION} · free and open source${COUNTER_CODE ? ' · this site counts page opens anonymously, nothing else' : ''}</p><div class="foot"><button class="btn dark" data-close>Done</button></div>`, d => {
@@ -400,6 +489,8 @@ function settingsDialog() {
     if (ib) ib.onclick = async () => { if (installEvent) { installEvent.prompt(); installEvent = null; } else toast('Use your browser menu: “Install app” or “Add to Home Screen”.'); };
     $('#themeBtn', d).onclick = () => { const dark = document.documentElement.dataset.theme !== 'dark'; setTheme(dark); $('#themeBtn', d).textContent = dark ? 'Switch to light' : 'Switch to dark'; };
     $('#weekSel', d).onchange = e => { S.weekStartsOn = Number(e.target.value); save(); };
+    $('#liteSel', d).onchange = e => { S.lite = e.target.value; save(); applyLite(); };
+    if (SYNC_URL) wireSync(d);
     d.addEventListener('change', e => {
       const t = e.target;
       if (t.dataset.catColor) { CAT(t.dataset.catColor).color = t.value; save(); }
@@ -436,6 +527,130 @@ function addCategory(name) {
   S.categories.push({ id: 'c' + uid(), name: v, color: PALETTE[S.categories.length % PALETTE.length] }); save(); return true;
 }
 
+/* ── sample data ───────────────────────────────────────────── */
+function addSampleData() {
+  let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const cats = S.categories.map(c => c.id), notes = ['deep work', 'reading', 'project work', 'planning', 'writing', 'practice'];
+  for (let i = 0; i < 84; i++) {
+    const date = addDays(today(), -i), dow = new Date(date + 'T12:00:00').getDay();
+    const n = rnd() < (dow === 0 || dow === 6 ? 0.45 : 0.14) ? 0 : 1 + Math.floor(rnd() * 3);
+    for (let j = 0; j < n; j++) {
+      const h = 8 + Math.floor(rnd() * 13), ms = (25 + Math.floor(rnd() * 20) * 5) * 60000;
+      S.sessions.push({ id: 'sample' + i + '_' + j, date, start: pad(h) + ':' + (rnd() < 0.5 ? '00' : '30'), end: '', ms, cat: cats[Math.floor(rnd() * cats.length)], note: notes[Math.floor(rnd() * notes.length)], paperId: '', sample: true });
+    }
+  }
+  S.sample = true;
+}
+
+/* ── look a paper up by DOI or arXiv id ────────────────────── */
+async function lookupPaper(ref) {
+  /* arXiv papers, and any DOI Crossref does not know, are looked up on DataCite. */
+  const datacite = async doi => {
+    const r = await fetch('https://api.datacite.org/dois/' + encodeURI(doi)); if (!r.ok) throw new Error('lookup');
+    const a = ((await r.json()).data || {}).attributes || {}, title = ((a.titles || [])[0] || {}).title;
+    if (!title) throw new Error('missing');
+    return { title: title.replace(/\s+/g, ' ').trim(), authors: Core.formatAuthors((a.creators || []).map(c => c.familyName ? c.familyName + ', ' + (c.givenName || '') : c.name || '').filter(Boolean)), year: Number(a.publicationYear) || '', venue: a.publisher && typeof a.publisher === 'string' ? a.publisher + '.' : '', link: 'https://doi.org/' + doi };
+  };
+  if (ref.type === 'arxiv') {
+    const p = await datacite('10.48550/arXiv.' + ref.id);
+    return Object.assign(p, { venue: 'arXiv:' + ref.id + '.', link: 'https://arxiv.org/abs/' + ref.id });
+  }
+  const r = await fetch('https://api.crossref.org/works/' + encodeURIComponent(ref.id));
+  if (!r.ok) return datacite(ref.id);
+  const m = (await r.json()).message || {}, title = (m.title || [])[0];
+  if (!title) throw new Error('missing');
+  const date = (m.published || m.issued || {})['date-parts'];
+  return { title: title.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim(), authors: Core.formatAuthors((m.author || []).map(a => a.family ? a.family + ', ' + (a.given || '') : a.name || '').filter(Boolean)), year: date && date[0] && date[0][0] || '', venue: ((m['container-title'] || [])[0] || '') + (m.volume ? ', ' + m.volume + (m.issue ? '(' + m.issue + ')' : '') : '') + '.', link: 'https://doi.org/' + ref.id };
+}
+
+/* ── sync between devices ──────────────────────────────────── */
+/* Off unless SYNC_URL is set and you turn it on. Your data is encrypted in this browser with a key made from
+   your sync code, so the server only ever stores scrambled text it cannot read. */
+const bytesToB64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+const b64ToBytes = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
+const cleanCode = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const showCode = c => (c.match(/.{1,4}/g) || []).join('-');
+function newSyncCode() { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', r = crypto.getRandomValues(new Uint8Array(24)); return [...r].map(b => A[b % A.length]).join(''); }
+let syncKeyCache = null;
+async function syncKeys(code) {
+  if (syncKeyCache && syncKeyCache.code === code) return syncKeyCache;
+  const te = new TextEncoder(), base = await crypto.subtle.importKey('raw', te.encode(code), 'PBKDF2', false, ['deriveBits']);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: te.encode('second-b-brain-sync-v1'), iterations: 200000, hash: 'SHA-256' }, base, 384));
+  const key = await crypto.subtle.importKey('raw', bits.slice(0, 32), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  return syncKeyCache = { code, key, id: [...bits.slice(32, 48)].map(b => b.toString(16).padStart(2, '0')).join('') };
+}
+async function seal(key, text) { const iv = crypto.getRandomValues(new Uint8Array(12)), ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(text))); const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12); return bytesToB64(out); }
+async function unseal(key, b64) { const raw = b64ToBytes(b64); return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12) }, key, raw.slice(12))); }
+const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+const syncPayload = () => JSON.stringify({ v: 1, sessions: S.sessions.filter(x => !x.sample).sort(byId), papers: S.papers.slice().sort(byId), categories: S.categories, catsAt: S.catsAt || 0, deleted: S.deleted, weekStartsOn: S.weekStartsOn });
+function mergeRemote(r) {
+  if (!Core.validState(r)) throw new Error('bad data');
+  const m = Core.mergeRecords({ sessions: S.sessions, papers: S.papers, deleted: S.deleted }, r, Date.now());
+  S.sessions = m.sessions; S.papers = m.papers; S.deleted = m.deleted;
+  if ((r.catsAt || 0) > (S.catsAt || 0) && r.categories.length) { S.categories = r.categories; S.catsAt = r.catsAt; }
+  if (!paper(S.paperId)) S.paperId = (S.papers[0] || {}).id || '';
+  if (!S.categories.some(c => c.id === S.timer.cat) && !timerActive()) S.timer.cat = S.categories[0].id;
+  if (S.filter !== 'all' && !S.categories.some(c => c.id === S.filter)) S.filter = 'all';
+  snap = null; stamp(); persist();
+}
+let syncing = false, syncTimer = 0, syncAgain = false;
+function queueSync() { if (!SYNC_URL || !S.sync.code) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(true), 4000); }
+async function syncNow(quiet) {
+  if (!SYNC_URL || !S || !S.sync.code || !window.crypto || !crypto.subtle) return false;
+  if (syncing) { syncAgain = true; return false; }
+  syncing = true; let ok = false;
+  try {
+    const { key, id } = await syncKeys(S.sync.code);
+    for (let attempt = 0; attempt < 4 && !ok; attempt++) {
+      const g = await fetch(SYNC_URL + '?id=' + id, { cache: 'no-store' }); if (!g.ok) throw new Error('get ' + g.status);
+      const cur = await g.json(); let remote = '';
+      if (cur.data) {
+        remote = await unseal(key, cur.data); const before = syncPayload();
+        mergeRemote(JSON.parse(remote));
+        if (syncPayload() !== before && !document.querySelector('dialog[open]')) render();
+      }
+      if (syncPayload() === remote) { ok = true; break; }
+      const p = await fetch(SYNC_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, version: cur.version || null, data: await seal(key, syncPayload()) }) });
+      if (p.status === 409) continue;
+      if (!p.ok) throw new Error('put ' + p.status);
+      ok = true;
+    }
+    if (ok) { S.sync.last = Date.now(); persist(); }
+    else throw new Error('busy');
+  } catch (_) { if (!quiet) toast('Could not sync right now. Your changes are safe on this device.'); }
+  syncing = false;
+  if (syncAgain) { syncAgain = false; queueSync(); }
+  return ok;
+}
+function syncHtml() {
+  if (!S.sync.code) return `<p class="muted small">Keep your phone and laptop in step. Your data is encrypted on this device before it is sent, and only someone with your sync code can read it.</p>
+    <div class="btns"><button class="btn" id="syncStart">Turn on sync</button></div>
+    <form id="syncJoin" class="rowb"><input id="syncCode" maxlength="40" autocomplete="off" autocapitalize="characters" placeholder="Have a code from another device?" aria-label="Sync code"><button class="btn" type="submit">Connect</button></form>`;
+  return `<p class="muted small">Sync is on${S.sync.last ? ' · last synced ' + new Date(S.sync.last).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''}. Enter this code on your other device. Keep it private: anyone with it can read your data.</p>
+    <p class="sync-code selectable" id="syncShown">${esc(showCode(S.sync.code))}</p>
+    <div class="btns"><button class="btn" id="syncCopy">Copy code</button><button class="btn" id="syncGo">Sync now</button><button class="btn danger" id="syncOff">Turn off on this device</button></div>`;
+}
+function wireSync(d) {
+  const box = $('#syncBox', d), redraw = () => { box.innerHTML = syncHtml(); };
+  const begin = async code => {
+    if (S.sample) { S.sessions = S.sessions.filter(x => !x.sample); S.sample = false; }
+    S.sync = { code, last: 0 }; save(); redraw();
+    const ok = await syncNow(false); redraw(); if (ok) toast('Sync is on.');
+  };
+  box.addEventListener('click', e => {
+    const id = (e.target.closest('button') || {}).id;
+    if (id === 'syncStart') begin(newSyncCode());
+    if (id === 'syncGo') syncNow(false).then(ok => { redraw(); if (ok) toast('Synced.'); });
+    if (id === 'syncCopy') (navigator.clipboard ? navigator.clipboard.writeText(showCode(S.sync.code)) : Promise.reject()).then(() => toast('Code copied.'), () => toast('Select the code and copy it.'));
+    if (id === 'syncOff') { if (!confirm('Stop syncing on this device? Your data stays here, and your other devices keep theirs.')) return; S.sync = { code: '', last: 0 }; syncKeyCache = null; persist(); redraw(); }
+  });
+  box.addEventListener('submit', e => {
+    e.preventDefault(); const code = cleanCode($('#syncCode', d).value);
+    if (code.length < 16) return toast('That code looks too short.');
+    begin(code);
+  });
+}
+
 /* ── events ────────────────────────────────────────────────── */
 document.addEventListener('click', e => {
   const at = s => e.target.closest(s); let b;
@@ -449,12 +664,12 @@ document.addEventListener('click', e => {
   if (b = at('[data-add-on]')) return sessionDialog(null, b.dataset.addOn);
   if (b = at('[data-day]')) return dayDialog(b.dataset.day);
     if (b = at('[data-prompt]')) { S.prompt = Math.max(0, Math.min(PROMPTS.length - 1, (S.prompt || 0) + Number(b.dataset.prompt))); save(); render(); return; }
-  if (b = at('[data-del-note]')) { const p = currentPaper(); p.notes = p.notes.filter(n => n.id !== b.dataset.delNote); save(); render(); return; }
+  if (b = at('[data-del-note]')) { const p = currentPaper(), before = p.notes; p.notes = p.notes.filter(n => n.id !== b.dataset.delNote); save(); render(); toast('Note deleted.', () => { p.notes = before; save(); render(); }); return; }
   if (b = at('[data-toggle-cat]')) { const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); b.classList.toggle('selected', on); return; }
   if (!(b = at('[data-act]'))) return;
   const act = b.dataset.act;
   if (act === 'start') return startFocus(($('#focusCategory') || {}).value);
-  if (act === 'discard') { if (!confirm('Discard this session? The time will not be saved.')) return; resetTimer(); save(); render(); return; }
+  if (act === 'discard') { const was = S.timer; if (was.running) { was.accumulated = timerMs(); was.running = false; } resetTimer(); save(); render(); toast('Session discarded.', () => { S.timer = was; save(); render(); }); return; }
   if (act === 'history') { S.tab = 'progress'; S.openSessions = true; save(); render(); const el = $('.session-details'); if (el) el.scrollIntoView(); return; }
   if (act === 'editPaper') return paperDialog(currentPaper());
   if (act === 'copyCard') { const text = paperCard(currentPaper()); (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast('Card copied.'), () => toast('Copy is not available in this browser.')); return; }
@@ -470,11 +685,18 @@ document.addEventListener('click', e => {
   }
   if (act === 'randomise') { const p = Core.pickPaper(S.papers, S.paperId); if (!p) return toast('Every paper is finished. Add a new one to your library.'); S.paperId = p.id; S.prompt = 0; save(); render(); return; }
   if (act === 'copyCitation') { const text = Core.citation(currentPaper()); (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast('Citation copied.'), () => dialog(`<h2>Citation</h2><p class="lead selectable">${esc(text)}</p><div class="foot"><button class="btn dark" data-close>Close</button></div>`)); return; }
-  if (act === 'begin') {
+  if (act === 'begin' || act === 'sample') {
     const keep = [...document.querySelectorAll('[data-toggle-cat][aria-pressed="true"]')].map(x => x.dataset.toggleCat);
     if (!keep.length) return toast('Keep at least one thing to track.');
-    S.categories = S.categories.filter(c => keep.includes(c.id)); S.timer.cat = S.categories[0].id; S.onboarded = true; save(); render(); window.scrollTo(0, 0);
+    S.categories = S.categories.filter(c => keep.includes(c.id)); S.timer.cat = S.categories[0].id; S.onboarded = true;
+    if (act === 'sample') addSampleData();
+    save(); render(); window.scrollTo(0, 0); return;
   }
+  if (act === 'clearSample') { S.sessions = S.sessions.filter(x => !x.sample); S.sample = false; save(); render(); toast('Sample data cleared. This space is yours now.'); return; }
+  if (act === 'dismissInstall') { S.installDismissed = true; save(); render(); return; }
+  if (act === 'install') { if (installEvent) { installEvent.prompt(); installEvent = null; S.installDismissed = true; save(); render(); } else toast('Use your browser menu: “Install app” or “Add to Home Screen”.'); return; }
+  if (act === 'allowNotify') { Notification.requestPermission().then(p => { toast(p === 'granted' ? 'Notifications are on for finished targets.' : 'Notifications stay off.'); render(); }); return; }
+  if (act === 'undo') { const u = toastUndo; toastUndo = null; $('#toast').classList.remove('on'); if (u) u(); return; }
 });
 document.addEventListener('submit', e => {
   const f = e.target;
@@ -517,12 +739,16 @@ document.addEventListener('change', e => {
   if (t.id === 'paperStatus') { currentPaper().status = t.value; S.openLibrary = true; save(); render(); }
 });
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent = e; });
-window.addEventListener('storage', e => { if (e.key === KEY && e.newValue && !document.querySelector('dialog[open]')) { S = load(); render(); } });
+window.addEventListener('storage', e => { if (e.key === KEY && e.newValue && !document.querySelector('dialog[open]')) { S = load(); snap = null; stamp(); render(); } });
 document.addEventListener('toggle', e => { const t = e.target, k = t.classList && (t.classList.contains('session-details') ? 'openSessions' : t.classList.contains('paper-library') ? 'openLibrary' : t.classList.contains('research-next') ? 'openNotes' : ''); if (k) { S[k] = t.open; save(); } }, true);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(); syncNow(true); } });
 
 if (COUNTER_CODE && location.protocol === 'https:') { const g = document.createElement('script'); g.async = true; g.src = 'https://gc.zgo.at/count.js'; g.dataset.goatcounter = 'https://' + COUNTER_CODE + '.goatcounter.com/count'; document.head.appendChild(g); }
 S = load();
+stamp();
+S.visits = (S.visits || 0) + 1; persist();
+applyLite();
 render();
+syncNow(true);
 setInterval(tick, 1000);
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});

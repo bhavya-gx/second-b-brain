@@ -86,7 +86,7 @@ J('localStorage.setItem("sbb.theme","light");document.documentElement.dataset.th
 for t in ['focus','progress','research']:
     click(f'[data-tab="{t}"]'); time.sleep(.3); check(f'no sideways scroll on {t}',J('document.documentElement.scrollWidth<=390'),J('document.documentElement.scrollWidth'))
 time.sleep(1); check('service worker active',J('navigator.serviceWorker.getRegistration().then(r=>!!(r&&r.active))'))
-check('offline shell cached',J('caches.open("sbb-1.2.0").then(c=>c.keys()).then(k=>k.length>=8)'))
+check('offline shell cached',J('caches.open("sbb-1.3.0").then(c=>c.keys()).then(k=>k.length>=8)'))
 c.poll(0.3)
 errs=[m for m in c.events if m.get('method')=='Runtime.exceptionThrown' or (m.get('method')=='Log.entryAdded' and m['params']['entry']['level']=='error')]
 check('no console errors',not errs,json.dumps(errs)[:600])

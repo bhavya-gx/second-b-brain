@@ -6,6 +6,8 @@ A free productivity tracker with three things in it:
 - **Heat maps.** Your history as a year of coloured days, a weekly chart, and the hours you work best.
 - **Research.** A reading list that picks a random paper for you, asks one question at a time, and keeps your notes, quotes and citations.
 
+Also in the box: sample data to try it out, a chime when you reach your focus target, undo for anything you delete, a lighter look for slower phones, and paper details filled in from a DOI or arXiv link.
+
 No account. No server. Everything you track is saved in your own browser, on your own device.
 
 ## Use it
@@ -26,7 +28,9 @@ There is nothing to build and nothing to install: it is plain HTML, CSS and Java
 
 ## Your data
 
-- Saved in this browser's storage only. Nothing is sent anywhere, and there is no tracking.
+- Saved in this browser's storage only. There is no tracking and no account.
+- The only time the app contacts another service is when you ask it to: **Fill in** on the add-paper form sends that DOI or arXiv id to Crossref or DataCite to fetch the title and authors.
+- Sync between devices is optional and off by default. It needs the small server in `sync-server/`, and encrypts everything in your browser before sending it. See `sync-server/README.md`.
 - Clearing your browser data, or deleting the installed app, deletes your history. Use **Settings → Export backup** first, and **Restore backup** to bring it back or move to another device.
 - Each device keeps its own copy. There is no sync between devices yet.
 

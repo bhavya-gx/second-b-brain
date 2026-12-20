@@ -1,0 +1,7 @@
+{
+  "name": "second-b-brain-sync",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Optional sync endpoint for Second B Brain. Stores encrypted blobs only.",
+  "dependencies": { "@vercel/blob": "^2.9.0" }
+}

@@ -116,7 +116,47 @@
       s.sessions.every(x => x && typeof x.id === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.date) && Number.isFinite(x.ms) && x.ms >= 0);
   }
 
-  const api = { pad, iso, today, addDays, weekStart, hm, clock, parseMinutes, guessCategory, dayTotals, heatLevel, heatmap, streaks, hourProfile, pickPaper, citation, validState };
+
+  /* Reads a DOI or an arXiv id out of whatever was pasted: a bare id, a doi.org link, or an arxiv.org link. */
+  function parsePaperRef(text) {
+    const t = String(text || '').trim();
+    let m = t.match(/arxiv\.org\/(?:abs|pdf)\/([a-z-]+(?:\.[A-Z]{2})?\/\d{7}|\d{4}\.\d{4,5})(?:v\d+)?/i) || t.match(/^(?:arxiv:\s*)?(\d{4}\.\d{4,5})(?:v\d+)?$/i) || t.match(/10\.48550\/arxiv\.(\d{4}\.\d{4,5})/i);
+    if (m) return { type: 'arxiv', id: m[1] };
+    m = t.match(/\b(10\.\d{4,9}\/[^\s"<>]+)/);
+    if (m) return { type: 'doi', id: m[1].replace(/[.,;)\]]+$/, '') };
+    return null;
+  }
+  /* "Vaswani, Ashish" or "Ashish Vaswani" becomes "Vaswani, A."; more than three authors becomes the first plus et al. */
+  function formatAuthors(names) {
+    const one = n => {
+      let family, given;
+      if (n.includes(',')) { const p = n.split(','); family = p[0].trim(); given = p.slice(1).join(' ').trim(); }
+      else { const p = n.trim().split(/\s+/); family = p.pop(); given = p.join(' '); }
+      const init = given.split(/[\s.-]+/).filter(Boolean).map(w => w[0].toUpperCase() + '.').join(' ');
+      return init ? family + ', ' + init : family;
+    };
+    const list = (names || []).filter(Boolean).map(one);
+    if (list.length > 3) return list[0] + ', et al.';
+    if (list.length > 1) return list.slice(0, -1).join(', ') + ', & ' + list[list.length - 1];
+    return list[0] || '';
+  }
+  /* Merges two copies of the history. For each session or paper the most recently changed copy wins, and anything
+     deleted on either side stays deleted unless it was changed again afterwards. */
+  function mergeRecords(a, b, now) {
+    const deleted = Object.assign({}, a.deleted || {});
+    for (const k in b.deleted || {}) deleted[k] = Math.max(deleted[k] || 0, Number(b.deleted[k]) || 0);
+    const out = { deleted };
+    for (const [kind, p] of [['sessions', 's'], ['papers', 'p']]) {
+      const m = new Map();
+      for (const x of (b[kind] || []).concat(a[kind] || [])) { const o = m.get(x.id); if (!o || (x.u || 0) >= (o.u || 0)) m.set(x.id, x); }
+      out[kind] = [...m.values()].filter(x => !(deleted[p + x.id] >= (x.u || 0)));
+      for (const x of out[kind]) delete deleted[p + x.id];
+    }
+    if (now) for (const k in deleted) if (now - deleted[k] > 180 * 864e5) delete deleted[k];
+    return out;
+  }
+
+  const api = { pad, iso, today, addDays, weekStart, hm, clock, parseMinutes, guessCategory, dayTotals, heatLevel, heatmap, streaks, hourProfile, pickPaper, citation, validState, parsePaperRef, formatAuthors, mergeRecords };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);
