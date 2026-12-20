@@ -6,6 +6,8 @@ A free productivity tracker with three things in it:
 - **Heat maps.** Your history as a year of coloured days, a weekly chart, and the hours you work best.
 - **Research.** A reading list that picks a random paper for you, asks one question at a time, and keeps your notes, quotes and citations.
 
+New in 1.5: tabs at the bottom on phones, week / month / year views, weekly goals per category, a recap picture you can share, a searchable paper library, home-screen shortcuts, a backup reminder, and a feedback form that needs no account.
+
 Also in the box: sample data to try it out, a chime when you reach your focus target, undo for anything you delete, a lighter look for slower phones, and paper details filled in from a DOI or arXiv link.
 
 No account. No server. Everything you track is saved in your own browser, on your own device.
@@ -29,7 +31,8 @@ There is nothing to build and nothing to install: it is plain HTML, CSS and Java
 ## Your data
 
 - Saved in this browser's storage only. There is no tracking and no account.
-- The only time the app contacts another service is when you ask it to: **Fill in** on the add-paper form sends that DOI or arXiv id to Crossref or DataCite to fetch the title and authors.
+- **Send feedback** sends only the message you type (plus the app version and any contact you choose to add) to a small private inbox; the code is in `feedback-server/`. Nothing from your tracker goes with it. If you host your own copy, set `FEEDBACK_API` in `app.js` to your own inbox or to `''` to use GitHub issues.
+- Apart from that, the only time the app contacts another service is when you ask it to: **Fill in** on the add-paper form sends that DOI or arXiv id to Crossref or DataCite to fetch the title and authors.
 - Sync between devices is optional, off by default and self-hosted: you run your own small server from `sync-server/` and enter its address in **Settings → Sync devices**. Everything is encrypted in your browser before it is sent. See [sync-server/README.md](sync-server/README.md).
 - Clearing your browser data, or deleting the installed app, deletes your history. Use **Settings → Export backup** first, and **Restore backup** to bring it back or move to another device.
 - Each device keeps its own copy. There is no sync between devices yet.

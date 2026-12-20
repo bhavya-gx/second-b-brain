@@ -20,6 +20,12 @@ The app is served over HTTPS, so your server needs an HTTPS address too. Options
 
 ### A. Vercel (free tier, no computer to keep running)
 
+**Quickest:** [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fbhavya-gx%2Fsecond-b-brain&root-directory=sync-server&project-name=second-b-brain-sync&repository-name=second-b-brain-sync&stores=%5B%7B%22type%22%3A%22blob%22%2C%22access%22%3A%22private%22%7D%5D)
+
+The button copies this repo to your GitHub account, sets the folder to `sync-server` and creates the private Blob store for you. When it finishes, your address is `https://<your-project>.vercel.app/api/sync`. (The button link follows Vercel's deploy-button docs; it has not been clicked through end to end, so if it misbehaves use the manual steps below.)
+
+Or by hand:
+
 1. Fork this repository on GitHub.
 2. In Vercel, **Add New → Project**, pick your fork, and set **Root Directory** to `sync-server`.
 3. In the new project open **Storage**, create a **Blob** store and connect it to the project, then redeploy.

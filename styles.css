@@ -1343,3 +1343,60 @@ html[data-theme=dark] .btn.danger{color:#ff9d94}
 /* Lighter visuals: no blur, no motion. Switched on automatically when the device asks for reduced motion or has little memory. */
 html[data-lite] *,html[data-lite] *::before,html[data-lite] *::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;animation:none!important;transition:none!important}
 html[data-lite] .hm-cell,html[data-lite] .rh-cell{box-shadow:none!important;filter:none!important}
+
+/* 1.5: bottom tabs on phones, compact notices, goals, period views, library, recap, accessibility. */
+:where(button,a,input,select,textarea,summary,[tabindex]):focus-visible{outline:2px solid var(--ink,#111);outline-offset:2px;border-radius:8px}
+.day-column{background:none;border:0;padding:0;color:inherit;font-family:inherit;cursor:pointer}
+.day-column:disabled{cursor:default;opacity:.45}
+.log-actions{display:flex;align-items:center;gap:8px;flex:none}
+.log-chip{width:auto;max-width:150px;font:inherit;font-size:13px;padding:9px 12px;border-radius:999px;border:1px solid var(--line);background:transparent;color:inherit;min-height:40px}
+.notice{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 10px 9px 16px;margin:0 auto 16px;max-width:1100px;background:var(--surface,#fff);border:1px solid var(--line);border-radius:14px;font-size:13px}
+.notice p{margin:0;min-width:0;line-height:1.35}
+.notice b{font-weight:600}
+.notice-actions{display:flex;align-items:center;gap:6px;flex:none}
+.notice .btn{font-size:12px;padding:7px 12px;min-height:36px}
+.notice-x{background:none;border:0;color:inherit;opacity:.6;font-size:20px;line-height:1;width:36px;height:36px;border-radius:10px;cursor:pointer}
+.notice-x:hover{opacity:1}
+.goals{display:grid;gap:10px;margin-top:18px}
+.goal{display:grid;grid-template-columns:minmax(64px,90px) 1fr auto;align-items:center;gap:10px;font-size:12px}
+.goal span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.goal-bar{height:8px;border-radius:99px;background:color-mix(in srgb,var(--ink,#000) 9%,transparent);overflow:hidden}
+.goal-bar i{display:block;height:100%;border-radius:99px;background:var(--category-color,var(--ink));transition:width .5s}
+.goal small{font-variant-numeric:tabular-nums;opacity:.75;white-space:nowrap}
+.goal.met small{opacity:1;font-weight:600}
+.goal-add{margin-top:14px;font-size:12px}
+.goal-in{flex:none!important;width:74px!important;text-align:center}
+.period-switch{margin-bottom:14px}
+.period-switch .recap-btn{margin-left:auto}
+.hours-chart.period-month{gap:3px}
+.hours-chart.period-month .day-track{border-radius:5px}
+.hours-chart.period-month .day-track i{border-radius:4px}
+.hours-chart.period-month .day-column,.hours-chart.period-year .day-column{font-size:9px}
+.hours-chart.period-year{gap:6px}
+.hours-chart .day-column>span:last-child{min-height:12px}
+.library .quick{display:flex;gap:8px;align-items:center}
+.library #libSearch{flex:1;min-width:0}
+.lib-item{align-items:center}
+.lib-item .lib-title{font-weight:500}
+.lib-item.current{background:color-mix(in srgb,var(--ink,#000) 4%,transparent);border-radius:12px}
+.lib-item[hidden]{display:none}
+.recap-img{display:block;width:100%;max-width:300px;margin:6px auto 4px;border-radius:18px;border:1px solid var(--line)}
+.hm-cell[data-day]{cursor:pointer}
+input,select,textarea{scroll-margin-block:90px}
+@media (max-width:700px){
+  input,select,textarea{font-size:16px!important}
+  .log-chip{font-size:16px!important;padding:7px 10px;max-width:132px}
+  .navigation{position:fixed!important;top:auto!important;bottom:0;left:0;right:0;max-width:none!important;margin:0!important;z-index:40;align-items:center;gap:8px;padding:8px max(12px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));background:color-mix(in srgb,var(--canvas,#fff) 88%,transparent);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);border-top:1px solid var(--line)}
+  .navigation .tabs{box-shadow:none}
+  .navigation .tabs button{min-height:46px;font-size:13px;padding:9px 4px}
+  .navigation .topbar,.navigation .theme-toggle{margin-top:0}
+  .navigation .save-menu,.navigation .theme-toggle{width:44px;height:46px}
+  body{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+  #toast{bottom:calc(84px + env(safe-area-inset-bottom))}
+  .notice{padding-left:13px;font-size:12.5px}
+  .period-switch .recap-btn{margin-left:0}
+  .btn,.textbtn,.iconbtn{min-height:40px}
+  .iconbtn{min-width:40px}
+}
+html[data-lite] .navigation{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--canvas,#fff)}
+@media (display-mode:standalone){body{padding-top:env(safe-area-inset-top)}}

@@ -3,7 +3,10 @@
 'use strict';
 const { pad, iso, today, addDays, weekStart, hm, clock } = Core;
 const KEY = 'sbb.v1';
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
+const WHATS_NEW = 'Tabs at the bottom, month and year views, weekly goals, a shareable recap and feedback without an account.';
+/* Where in-app feedback is sent (see feedback-server/). Leave empty to send people to GitHub issues instead. */
+const FEEDBACK_API = 'https://second-b-brain-feedback.vercel.app/api/feedback';
 const FEEDBACK_URL = 'https://github.com/bhavya-gx/second-b-brain/issues/new';
 /* Optional anonymous visit counter (GoatCounter: no cookies, counts page opens only, never your sessions or notes).
    Leave empty to count nothing. Set it to your GoatCounter code to switch it on. */
@@ -17,6 +20,7 @@ const $ = (s, el) => (el || document).querySelector(s);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const shortDate = d => { const x = new Date(d + 'T12:00:00'); return x.getDate() + ' ' + MONTHS[x.getMonth()]; };
 const longDate = d => { const x = new Date(d + 'T12:00:00'); return DAYS[x.getDay()] + ' ' + x.getDate() + ' ' + MONTHS[x.getMonth()]; };
@@ -57,7 +61,7 @@ function freshState() {
     timer: { running: false, startedAt: 0, accumulated: 0, began: 0, cat: 'learn', target: 0, paperId: '' },
     papers: STARTER_PAPERS.map((p, i) => Object.assign({ id: 'starter' + i, status: 'Not started', answers: {}, notes: [], addedAt: Date.now() }, p)),
     paperId: 'starter0', prompt: 0, drafts: {},
-    visits: 0, installDismissed: false, sample: false, lite: 'auto', deleted: {}, catsAt: 0, sync: { url: '', code: '', last: 0 }
+    visits: 0, installDismissed: false, sample: false, lite: 'auto', deleted: {}, catsAt: 0, sync: { url: '', code: '', last: 0 }, period: 'week', seenVersion: '', firstUse: 0, lastBackup: 0, backupSnooze: 0, asked: false
   };
 }
 function normalise(s) {
@@ -257,8 +261,16 @@ function rhythmPreview(totals) {
   const grid = hourGrid(S.sessions, addDays(end, -55)), byHour = Array.from({ length: 24 }, (_, h) => grid.reduce((a, r) => a + r[h], 0)), top = Math.max(...byHour, 1);
   const peaks = byHour.map((v, h) => [h, v]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 2).map(x => hLabel(x[0]));
   return `<section class="card analysis-card analysis-preview"><div class="rowb"><h2>Your rhythm</h2><button class="textbtn" data-tab="progress">See analysis ↗</button></div>
-    <div class="pv-body"><div class="pv-heat"><div class="hm-grid">${cols.map(col => `<div class="hm-col">${col.map(c => c.future ? '<i class="hm-cell hm-future"></i>' : `<i class="hm-cell l${c.level}" title="${c.date} · ${c.ms ? hm(c.ms) : 'nothing tracked'}"></i>`).join('')}</div>`).join('')}</div><small>${days} active day${days === 1 ? '' : 's'} · ${hm(total)} in 16 weeks</small></div>
+    <div class="pv-body"><div class="pv-heat"><div class="hm-grid" role="img" aria-label="Heat map of the last 16 weeks: ${days} active days, ${hm(total)} tracked. Tap a day for its sessions.">${cols.map(col => `<div class="hm-col">${col.map(c => c.future ? '<i class="hm-cell hm-future"></i>' : `<i class="hm-cell l${c.level}" data-day="${c.date}" title="${c.date} · ${c.ms ? hm(c.ms) : 'nothing tracked'}"></i>`).join('')}</div>`).join('')}</div><small>${days} active day${days === 1 ? '' : 's'} · ${hm(total)} in 16 weeks</small></div>
     <div class="pv-hours"><strong>${peaks.length ? 'Peak ' + peaks.join(' · ') : 'Your peak hours will show here'}</strong><div class="pv-strip">${byHour.map((v, h) => `<i style="height:${Math.max(6, v / top * 100)}%" title="${hLabel(h)} · ${hm(v * 60000)}"></i>`).join('')}</div><div class="pv-axis"><span>12am</span><span>6am</span><span>12pm</span><span>6pm</span><span>12am</span></div></div></div></section>`;
+}
+function goalsHtml(ws) {
+  const rows = S.categories.filter(c => c.goal > 0), we = addDays(ws, 6);
+  if (!rows.length) return S.sessions.length ? '<button class="textbtn goal-add" data-act="settings">Set a weekly goal ↗</button>' : '';
+  return `<div class="goals" aria-label="Weekly goals">${rows.map(c => {
+    const ms = S.sessions.reduce((n, x) => n + (x.cat === c.id && x.date >= ws && x.date <= we ? x.ms : 0), 0), pct = Math.min(100, ms / (c.goal * 3600000) * 100);
+    return `<div class="goal ${cc(c.id)} ${pct >= 100 ? 'met' : ''}"><span>${esc(c.name)}</span><div class="goal-bar" role="img" aria-label="${Math.round(pct)}% of goal"><i style="width:${pct}%"></i></div><small>${hm(ms)} / ${c.goal}h${pct >= 100 ? ' ✓' : ''}</small></div>`;
+  }).join('')}</div>`;
 }
 function focusScreen() {
   const d = today(), ws = weekStart(d, S.weekStartsOn), totals = Core.dayTotals(S.sessions);
@@ -271,13 +283,13 @@ function focusScreen() {
       ${S.sessions.length ? '' : '<p class="muted small first-hint">New here? Start the timer above, or type what you did below, like “45 mins reading”.</p>'}
       <form id="smartLogForm"><label class="sr-only" for="smartLogText">What did you do, and for how long?</label>
       <textarea id="smartLogText" rows="2" maxlength="300" placeholder="e.g. 45 mins reading, or 2-4pm build">${esc(draft)}</textarea>
-      <div class="rowb"><span class="muted small"><span id="logHint">${mins ? '= ' + hm(mins * 60000) : ''}</span> Time and category are picked up automatically.</span><button class="btn dark" type="submit">Log it</button></div>
-      <label class="sr-only" for="logCat">Category</label><select id="logCat" class="log-cat"><option value="">Pick category</option>${catOptions(Core.guessCategory(draft, S.categories))}</select></form>
+      <div class="rowb"><span class="muted small"><span id="logHint">${mins ? '= ' + hm(mins * 60000) : ''}</span> Time and category are picked up as you type.</span>
+      <span class="log-actions"><label class="sr-only" for="logCat">Category</label><select id="logCat" class="log-chip">${catOptions(Core.guessCategory(draft, S.categories) || S.timer.cat)}</select><button class="btn dark" type="submit">Log it</button></span></div></form>
       <div class="capture-grid">${S.categories.slice(0, 4).map(c => `<button class="capture-tile ${cc(c.id)}" data-quick-cat="${esc(c.id)}" aria-label="Add ${esc(c.name)} time"><span class="capture-plus">+</span><b>${esc(c.name)}</b><small>${hm(catToday(c.id))} today</small></button>`).join('')}</div>
       <div class="capture-foot"><button class="textbtn" data-act="addSession">Add past session</button><button class="textbtn" data-act="settings">Edit categories</button></div></section>
     <div class="today-summary"><section class="card time-pulse"><div class="rowb"><h2>Your time</h2><button class="textbtn" data-tab="progress">Explore ↗</button></div>
       <div class="time-totals"><button data-day="${d}"><span>Today</span><strong>${hm(totals[d])}</strong></button><button data-day="${addDays(d, -1)}"><span>Yesterday</span><strong>${hm(totals[addDays(d, -1)])}</strong></button><button data-tab="progress"><span>This week</span><strong>${hm(week)}</strong></button></div>
-      <div class="rowb allocation-heading"><span>This week’s mix</span><small>Focused sessions</small></div><div id="todayAllocation" class="allocation-wrap">${allocation(ws, addDays(ws, 6)).html}</div></section>
+      <div class="rowb allocation-heading"><span>This week’s mix</span><small>Focused sessions</small></div><div id="todayAllocation" class="allocation-wrap">${allocation(ws, addDays(ws, 6)).html}</div>${goalsHtml(ws)}</section>
     <div class="utility-shortcuts"><button class="category-research" data-tab="research"><i aria-hidden="true">↗</i><span>Research</span><small>${p ? esc(p.status) : 'Add a paper'}</small></button>
       <button class="category-read" data-tab="progress"><i aria-hidden="true">↗</i><span>Heat map</span><small>${active} active day${active === 1 ? '' : 's'}</small></button>
       <button class="category-create" data-act="settings"><i aria-hidden="true">↗</i><span>Backup</span><small>Export & settings</small></button></div></div></div>
@@ -292,7 +304,7 @@ function heatCard(totals) {
     <div class="an-stats"><div><strong>${hm(st.total)}</strong><small>tracked</small></div><div><strong>${st.active}</strong><small>active days</small></div><div><strong>${st.current}d</strong><small>current streak</small></div><div><strong>${st.longest}d</strong><small>longest streak</small></div></div>
     <div class="hm-scroll" id="hmScroll"><div class="hm-wrap"><div class="hm-days">${labels.map(l => `<span>${l}</span>`).join('')}</div><div>
       <div class="hm-months" style="grid-template-columns:repeat(${cols.length},var(--hm-cell))">${months}</div>
-      <div class="hm-grid">${cols.map(col => `<div class="hm-col">${col.map(c => c.future ? '<i class="hm-cell hm-future"></i>' : `<i class="hm-cell l${c.level}" data-day="${c.date}" title="${esc(longDate(c.date))} · ${c.ms ? hm(c.ms) : 'nothing tracked'}"></i>`).join('')}</div>`).join('')}</div></div></div></div>
+      <div class="hm-grid" role="img" aria-label="Heat map of the last year: ${st.active} active days, ${hm(st.total)} tracked">${cols.map(col => `<div class="hm-col">${col.map(c => c.future ? '<i class="hm-cell hm-future"></i>' : `<i class="hm-cell l${c.level}" data-day=""${c.date}" title="${esc(longDate(c.date))} · ${c.ms ? hm(c.ms) : 'nothing tracked'}"></i>`).join('')}</div>`).join('')}</div></div></div></div>
     <div class="an-legend"><span>Less</span>${[0, 1, 2, 3, 4].map(l => `<i class="hm-cell l${l}"></i>`).join('')}<span>More</span><small>${st.best ? 'Best day ' + shortDate(st.best) + ' · ' + hm(totals[st.best]) : 'Tap a day for its sessions'}</small></div></section>`;
 }
 function rhythmCard() {
@@ -316,26 +328,45 @@ function sessionRow(x) {
     <div class="meta">${esc(longDate(x.date))}${x.start ? ' · ' + esc(x.start) + (x.end ? ' – ' + esc(x.end) : '') : ''}</div>${x.note || p ? `<div class="meta">${esc(x.note || p.title)}</div>` : ''}</div>
     <button class="iconbtn" data-session="${esc(x.id)}" aria-label="Edit session">${I.pen}</button></div>`;
 }
+/* The stretch of time the progress tab is showing: a week, a month or a year, `offset` steps back from now. */
+function periodRange(kind, offset) {
+  const t = today();
+  if (kind === 'year') {
+    const y = Number(t.slice(0, 4)) + offset;
+    return { kind, from: y + '-01-01', to: y + '-12-31', label: offset ? String(y) : 'This year', sub: 'Jan to Dec ' + y, noun: 'year' };
+  }
+  if (kind === 'month') {
+    const d = new Date(t.slice(0, 7) + '-01T12:00:00'); d.setMonth(d.getMonth() + offset);
+    const e = new Date(d); e.setMonth(e.getMonth() + 1); e.setDate(0);
+    return { kind, from: iso(d), to: iso(e), label: offset === 0 ? 'This month' : offset === -1 ? 'Last month' : MONTH_NAMES[d.getMonth()], sub: MONTH_NAMES[d.getMonth()] + ' ' + d.getFullYear(), noun: 'month' };
+  }
+  const ws = addDays(weekStart(t, S.weekStartsOn), 7 * offset), we = addDays(ws, 6);
+  return { kind: 'week', from: ws, to: we, label: offset === 0 ? 'This week' : offset === -1 ? 'Last week' : 'Week of ' + shortDate(ws), sub: shortDate(ws) + ' to ' + shortDate(we), noun: 'week' };
+}
+const rangeTotal = (totals, r) => Object.keys(totals).reduce((n, d) => n + (d >= r.from && d <= r.to ? totals[d] : 0), 0);
 function progressScreen() {
-  const ws = addDays(weekStart(today(), S.weekStartsOn), 7 * Math.min(0, S.weekOffset || 0)), we = addDays(ws, 6), f = S.filter, current = !S.weekOffset;
-  const totals = Core.dayTotals(S.sessions, f), days = Array.from({ length: 7 }, (_, i) => addDays(ws, i));
-  const sum = from => Array.from({ length: 7 }, (_, i) => totals[addDays(from, i)] || 0).reduce((a, b) => a + b, 0);
-  const total = sum(ws), prev = sum(addDays(ws, -7)), peak = Math.max(3600000, ...days.map(d => totals[d] || 0));
-  const list = S.sessions.filter(x => x.date >= ws && x.date <= we && (f === 'all' || x.cat === f)).sort((a, b) => (b.date + (b.start || '')).localeCompare(a.date + (a.start || '')));
-  const mix = allocation(ws, we, f), barCat = f === 'all' ? '' : cc(f);
+  const kind = ['month', 'year'].includes(S.period) ? S.period : 'week', off = Math.min(0, S.weekOffset || 0), f = S.filter, current = !off;
+  const r = periodRange(kind, off), totals = Core.dayTotals(S.sessions, f), total = rangeTotal(totals, r), prev = rangeTotal(totals, periodRange(kind, off - 1));
+  let bars;
+  if (kind === 'year') bars = MONTHS.map((m, i) => { const key = r.from.slice(0, 5) + pad(i + 1); const ms = Object.keys(totals).reduce((n, d) => n + (d.slice(0, 7) === key ? totals[d] : 0), 0); return { ms, label: m[0], value: ms ? Math.round(ms / 3600000) + 'h' : '', attr: `data-month="${key}"`, name: MONTH_NAMES[i], now: key === today().slice(0, 7), future: key > today().slice(0, 7) }; });
+  else { bars = []; for (let d = r.from; d <= r.to; d = addDays(d, 1)) { const ms = totals[d] || 0, n = Number(d.slice(8)); bars.push({ ms, label: kind === 'week' ? DAYS[new Date(d + 'T12:00:00').getDay()] : (n === 1 || n % 5 === 0 ? String(n) : ''), value: kind === 'week' ? hm(ms) : '', attr: `data-day="${d}"`, name: longDate(d), now: d === today(), future: d > today() }); } }
+  const peak = Math.max(kind === 'year' ? 36000000 : 3600000, ...bars.map(b => b.ms));
+  const list = S.sessions.filter(x => x.date >= r.from && x.date <= r.to && (f === 'all' || x.cat === f)).sort((a, b) => (b.date + (b.start || '')).localeCompare(a.date + (a.start || '')));
+  const mix = allocation(r.from, r.to, f), barCat = f === 'all' ? 'category-build' : cc(f), shown = list.slice(0, 60);
   return `<main class="progress-layout view-stage view-enter">
-    <div class="weeknav"><button class="btn" data-week="-1" aria-label="Previous week">‹</button><div><b>${current ? 'This week' : S.weekOffset === -1 ? 'Last week' : 'Week of ' + shortDate(ws)}</b><span class="muted">${shortDate(ws)} to ${shortDate(we)}</span></div><button class="btn" data-week="1" aria-label="Next week" ${current ? 'disabled' : ''}>›</button></div>
+    <div class="category-filters period-switch" role="group" aria-label="Period">${[['week', 'Week'], ['month', 'Month'], ['year', 'Year']].map(([k, l]) => `<button class="category-all ${kind === k ? 'selected' : ''}" data-period="${k}" aria-pressed="${kind === k}">${l}</button>`).join('')}<button class="category-all recap-btn" data-act="recap">Share recap ↗</button></div>
+    <div class="weeknav"><button class="btn" data-week="-1" aria-label="Previous ${r.noun}">‹</button><div><b>${esc(r.label)}</b><span class="muted">${esc(r.sub)}</span></div><button class="btn" data-week="1" aria-label="Next ${r.noun}" ${current ? 'disabled' : ''}>›</button></div>
     <div class="category-filters" role="group" aria-label="Filter by category"><button class="category-all ${f === 'all' ? 'selected' : ''}" data-filter="all" aria-pressed="${f === 'all'}">All</button>${S.categories.map(c => `<button class="${cc(c.id)} ${f === c.id ? 'selected' : ''}" data-filter="${esc(c.id)}" aria-pressed="${f === c.id}">${esc(c.name)}</button>`).join('')}</div>
-    <div class="analytics-grid"><section class="card hours-card"><div class="rowb"><div><p class="eyebrow">${f === 'all' ? 'Focused time' : esc(CAT(f).name) + ' time'}</p><strong class="analytics-total" id="progressTotal">${hm(total)}</strong></div><div class="comparison"><b>${hm(prev)}</b><small>previous full week</small></div></div>
-      <p class="chart-caption">${current ? 'This week so far · today is still in progress' : 'Full week'}</p>
-      <div class="hours-chart">${days.map((d, i) => { const ms = totals[d] || 0, fut = d > today(); return `<button class="day-column ${d === today() ? 'is-today' : ''}" data-day="${d}" ${fut ? 'disabled' : ''} aria-label="${esc(longDate(d))}: ${fut ? 'not yet' : hm(ms)}"><span class="day-value">${fut ? '' : hm(ms)}</span><span class="day-track"><i class="${barCat || 'category-build'}" style="height:${ms / peak * 100}%;--delay:${i * 55}ms"></i></span><span>${DAYS[new Date(d + 'T12:00:00').getDay()]}</span></button>`; }).join('')}</div>
-      <p class="chart-caption">Tap a day for its sessions.</p></section>
+    <div class="analytics-grid"><section class="card hours-card"><div class="rowb"><div><p class="eyebrow">${f === 'all' ? 'Focused time' : esc(CAT(f).name) + ' time'}</p><strong class="analytics-total" id="progressTotal">${hm(total)}</strong></div><div class="comparison"><b>${hm(prev)}</b><small>previous ${r.noun}</small></div></div>
+      <p class="chart-caption">${current ? esc(r.label) + ' so far' : 'Full ' + r.noun}</p>
+      <div class="hours-chart period-${kind}">${bars.map((b, i) => `<button class="day-column ${b.now ? 'is-today' : ''}" ${b.attr} ${b.future ? 'disabled' : ''} aria-label="${esc(b.name)}: ${b.future ? 'not yet' : hm(b.ms)}" title="${esc(b.name)} · ${hm(b.ms)}"><span class="day-value">${b.future ? '' : b.value}</span><span class="day-track"><i class="${barCat}" style="height:${b.ms / peak * 100}%;--delay:${Math.min(i, 12) * 40}ms"></i></span><span>${b.label}</span></button>`).join('')}</div>
+      <p class="chart-caption">${kind === 'year' ? 'Tap a month to open it.' : 'Tap a day for its sessions.'}</p></section>
     <section class="card mix-card"><div class="rowb"><h2>Where it went</h2><span class="small">${list.length} session${list.length === 1 ? '' : 's'}</span></div>${mix.html}
-      ${mix.total ? `<div class="allocation-list">${mix.rows.map(r => `<button class="${cc(r.c.id)}" data-filter-go="${esc(r.c.id)}"><span><i></i>${esc(r.c.name)}</span><strong>${Math.round(r.ms / mix.total * 100)}%</strong></button>`).join('')}</div>` : ''}</section></div>
+      ${mix.total ? `<div class="allocation-list">${mix.rows.map(x => `<button class="${cc(x.c.id)}" data-filter-go="${esc(x.c.id)}"><span><i></i>${esc(x.c.name)}</span><strong>${Math.round(x.ms / mix.total * 100)}%</strong></button>`).join('')}</div>` : ''}</section></div>
     <div class="analysis-grid">${heatCard(totals)}${rhythmCard()}</div>
     <details class="card session-details" ${S.openSessions ? 'open' : ''}><summary>Session details <span>${list.length} saved</span></summary>
       <div class="quick"><button class="btn" id="addSession" data-act="addSession">${I.plus} Past session</button></div>
-      ${list.length ? list.map(sessionRow).join('') : '<p class="empty">No sessions in this week yet.</p>'}</details></main>`;
+      ${list.length ? shown.map(sessionRow).join('') + (list.length > shown.length ? `<p class="empty">Showing the latest ${shown.length} of ${list.length}. Switch to a shorter period to see the rest.</p>` : '') : `<p class="empty">No sessions in this ${r.noun} yet.</p>`}</details></main>`;
 }
 function paperCard(p) {
   const lines = PROMPTS.filter(q => (p.answers[q[0]] || '').trim()).map(q => '## ' + q[1] + '\n' + p.answers[q[0]].trim());
@@ -364,7 +395,11 @@ function researchScreen() {
     <details class="card research-next" ${S.openNotes || p.notes.length ? 'open' : ''}><summary>Notes & citations <span>${p.notes.length} saved</span></summary>
       <form id="noteForm"><label class="sr-only" for="noteText">Note or quote</label><textarea id="noteText" rows="3" maxlength="2000" placeholder="A note, or a quote you want to cite…">${esc(S.drafts.note || '')}</textarea>
       <div class="paper-actions"><select id="noteKind" aria-label="Type"><option value="note">Note</option><option value="quote">Quote</option></select><input id="notePage" inputmode="numeric" maxlength="12" placeholder="Page" aria-label="Page"><button class="btn dark" type="submit">Save</button></div></form>
-      ${p.notes.slice().reverse().map(n => `<div class="saved-note ${n.kind === 'quote' ? 'quote' : ''}"><p>${n.kind === 'quote' ? '“' + esc(n.text) + '”' : esc(n.text)}</p><small>${n.kind === 'quote' ? 'Quote' : 'Note'}${n.page ? ' · p. ' + esc(n.page) : ''} <button class="textbtn" data-del-note="${esc(n.id)}">Delete</button></small></div>`).join('')}</details></main>`;
+      ${p.notes.slice().reverse().map(n => `<div class="saved-note ${n.kind === 'quote' ? 'quote' : ''}"><p>${n.kind === 'quote' ? '“' + esc(n.text) + '”' : esc(n.text)}</p><small>${n.kind === 'quote' ? 'Quote' : 'Note'}${n.page ? ' · p. ' + esc(n.page) : ''} <button class="textbtn" data-del-note="${esc(n.id)}">Delete</button></small></div>`).join('')}</details>
+    <details class="card session-details library" ${S.openLib ? 'open' : ''}><summary>Library <span>${S.papers.length} paper${S.papers.length === 1 ? '' : 's'}</span></summary>
+      <div class="quick"><input id="libSearch" type="search" placeholder="Search title, author, topic or status" aria-label="Search your library"><button class="btn" data-act="addPaper">${I.plus} Paper</button></div>
+      ${S.papers.map(x => `<div class="item lib-item ${x.id === p.id ? 'current' : ''}" data-find="${esc([x.title, x.authors, x.topic, x.year, x.status].join(' ').toLowerCase())}"><div class="body"><div class="hd"><span class="lib-title">${esc(x.title)}</span></div><div class="meta">${esc([x.authors, x.year].filter(Boolean).join(' · '))}</div><div class="meta">${esc(x.status)}${paperMs(x.id) ? ' · ' + hm(paperMs(x.id)) + ' focused' : ''}${x.notes.length ? ' · ' + x.notes.length + ' note' + (x.notes.length === 1 ? '' : 's') : ''}</div></div>${x.id === p.id ? '<span class="chip">Open now</span>' : `<button class="btn" data-paper="${esc(x.id)}">Open</button>`}</div>`).join('')}
+      <p class="empty" id="libEmpty" hidden>No papers match that search.</p></details></main>`;
 }
 function welcome() {
   return `<main class="today-shell view-stage view-enter welcome"><section class="card next-paper"><div class="rowb"><span class="eyebrow">Welcome</span></div><h2 class="paper-title">second b brain</h2><p class="paper-author">A calm place to track the work that matters to you.</p>
@@ -385,9 +420,15 @@ function paintTones() {
 }
 const isStandalone = () => matchMedia('(display-mode: standalone)').matches || !!navigator.standalone;
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
+/* One short notice at a time, most important first. */
 function banner() {
-  if (S.sample) return `<aside class="connect-prompt" id="sampleBanner"><div><b>You are looking at sample data</b><p>This is what a few weeks of tracking looks like. Clear it when you are ready to start your own.</p></div><button class="btn" data-act="clearSample">Clear it and start fresh</button></aside>`;
-  if (S.visits >= 2 && !S.installDismissed && !isStandalone()) return `<aside class="connect-prompt" id="installBanner"><div><b>Keep this handy</b><p>${isIOS() ? 'In Safari, tap Share, then “Add to Home Screen”. It opens like an app and works offline.' : 'Install it to open like an app, even offline.'}</p></div>${isIOS() ? '' : '<button class="btn" data-act="install">Install</button>'}<button class="textbtn" data-act="dismissInstall">${isIOS() ? 'Got it' : 'Not now'}</button></aside>`;
+  const real = S.sessions.filter(x => !x.sample).length, now = Date.now(), x = act => `<button class="notice-x" data-act="${act}" aria-label="Dismiss">×</button>`;
+  const box = (id, title, text, actions) => `<aside class="notice" id="${id}"><p><b>${title}</b> ${text}</p><span class="notice-actions">${actions}</span></aside>`;
+  if (S.sample) return box('sampleBanner', 'Sample data.', 'This is what a few weeks of tracking looks like.', '<button class="btn" data-act="clearSample">Clear it</button>');
+  if (!S.sync.code && real >= 10 && now - Math.max(S.lastBackup || 0, S.backupSnooze || 0, S.firstUse || now) > 14 * 864e5) return box('backupNotice', 'Back up your data.', 'It lives only in this browser.', '<button class="btn" data-act="exportNow">Export</button>' + x('snoozeBackup'));
+  if (real >= 5 && !S.asked) return box('rateNotice', 'Is this useful?', 'One tap helps a lot.', '<button class="btn" data-rate="up" aria-label="Yes, it is useful">👍</button><button class="btn" data-rate="down" aria-label="Not really">👎</button>' + x('dismissRate'));
+  if (S.seenVersion !== VERSION) return box('newNotice', 'New.', esc(WHATS_NEW), x('dismissNew'));
+  if (S.visits >= 2 && !S.installDismissed && !isStandalone()) return box('installBanner', 'Keep this handy.', isIOS() ? 'In Safari, tap Share, then “Add to Home Screen”.' : 'Install it to open like an app, even offline.', (isIOS() ? '' : '<button class="btn" data-act="install">Install</button>') + x('dismissInstall'));
   return '';
 }
 function applyLite() {
@@ -468,7 +509,7 @@ function paperDialog(existing) {
   });
 }
 function categoriesHtml() {
-  return S.categories.map(c => `<div class="catrow"><i class="catdot ${cc(c.id)}"></i><input value="${esc(c.name)}" maxlength="24" data-cat-name="${esc(c.id)}" aria-label="Category name"><button class="textbtn" data-cat-del="${esc(c.id)}" ${S.categories.length < 2 ? 'disabled' : ''}>Remove</button></div>`).join('');
+  return S.categories.map(c => `<div class="catrow"><i class="catdot ${cc(c.id)}"></i><input value="${esc(c.name)}" maxlength="24" data-cat-name="${esc(c.id)}" aria-label="Category name"><input class="goal-in" type="number" min="0" max="120" step="1" inputmode="numeric" value="${c.goal > 0 ? c.goal : ''}" placeholder="h/wk" data-cat-goal="${esc(c.id)}" aria-label="Weekly goal in hours for ${esc(c.name)}"><button class="textbtn" data-cat-del="${esc(c.id)}" ${S.categories.length < 2 ? 'disabled' : ''}>Remove</button></div>`).join('');
 }
 let installEvent = null;
 function setTheme(dark) { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; try { localStorage.setItem('sbb.theme', dark ? 'dark' : 'light'); } catch (_) {} }
@@ -479,12 +520,12 @@ function settingsDialog() {
     <h3>Appearance</h3><div class="rowb"><span>Dark mode</span><button class="btn" id="themeBtn">${document.documentElement.dataset.theme === 'dark' ? 'Switch to light' : 'Switch to dark'}</button></div>
     <div class="rowb"><span>Week starts on</span><select id="weekSel"><option value="1" ${S.weekStartsOn === 1 ? 'selected' : ''}>Monday</option><option value="0" ${S.weekStartsOn === 0 ? 'selected' : ''}>Sunday</option></select></div>
     <div class="rowb"><span>Visual effects</span><select id="liteSel"><option value="auto" ${S.lite !== 'on' && S.lite !== 'off' ? 'selected' : ''}>Automatic</option><option value="off" ${S.lite === 'off' ? 'selected' : ''}>Full glass</option><option value="on" ${S.lite === 'on' ? 'selected' : ''}>Lighter, for slower phones</option></select></div>
-    <h3>Categories</h3><div id="catList">${categoriesHtml()}</div><form id="catAdd" class="rowb"><input id="catNew" maxlength="24" placeholder="New category" aria-label="New category"><button class="btn" type="submit">Add</button></form>
+    <h3>Categories and weekly goals</h3><p class="muted small">Add hours per week next to a category to track a goal on the today tab.</p><div id="catList">${categoriesHtml()}</div><form id="catAdd" class="rowb"><input id="catNew" maxlength="24" placeholder="New category" aria-label="New category"><button class="btn" type="submit">Add</button></form>
     <h3>Your data</h3><p class="muted small">Everything is saved in this browser only: ${S.sessions.length} sessions, ${S.papers.length} papers. Export a backup before clearing browser data or changing phone.</p>
     <div class="btns"><button class="btn" id="exportBtn">Export backup</button><button class="btn" id="importBtn">Restore backup</button><button class="btn danger" id="eraseBtn">Erase everything</button></div><input type="file" id="importFile" accept="application/json,.json" hidden>
     <h3>Sync devices</h3><div id="syncBox">${syncHtml()}</div>
-    <h3>Feedback</h3><p class="muted small">Something broken, confusing or missing? Tell us. It opens a short form on GitHub; nothing from your tracker is attached.</p>
-    <div class="btns"><a class="btn" id="feedbackBtn" target="_blank" rel="noopener noreferrer" href="${esc(FEEDBACK_URL + '?title=' + encodeURIComponent('Feedback: ') + '&body=' + encodeURIComponent('What happened, or what would you like?\n\n\n---\nVersion ' + VERSION + ' · ' + (matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'installed app' : 'browser')))}">Send feedback ↗</a></div>
+    <h3>Feedback</h3><p class="muted small">Something broken, confusing or missing? Tell us. No account needed, and nothing from your tracker is attached.</p>
+    <div class="btns"><button class="btn" id="feedbackBtn" data-act="feedback">Send feedback</button><a class="textbtn" target="_blank" rel="noopener noreferrer" href="${FEEDBACK_URL}">or open an issue on GitHub ↗</a></div>
     <p class="muted small">Second B Brain ${VERSION} · free and open source${COUNTER_CODE ? ' · this site counts page opens anonymously, nothing else' : ''}</p><div class="foot"><button class="btn dark" data-close>Done</button></div>`, d => {
     const refreshCats = () => { $('#catList', d).innerHTML = categoriesHtml(); };
     const ib = $('#installBtn', d);
@@ -496,6 +537,7 @@ function settingsDialog() {
     d.addEventListener('change', e => {
       const t = e.target;
       if (t.dataset.catColor) { CAT(t.dataset.catColor).color = t.value; save(); }
+      if (t.dataset.catGoal) { const n = Math.max(0, Math.min(120, Math.round(Number(t.value) || 0))); CAT(t.dataset.catGoal).goal = n; t.value = n || ''; save(); }
       if (t.dataset.catName) { const v = t.value.trim(); if (v) { CAT(t.dataset.catName).name = v; save(); } else t.value = CAT(t.dataset.catName).name; }
     });
     d.addEventListener('click', e => {
@@ -505,7 +547,7 @@ function settingsDialog() {
       S.categories = S.categories.filter(c => c.id !== id); if (S.filter === id) S.filter = 'all'; if (S.timer.cat === id && !timerActive()) S.timer.cat = S.categories[0].id; save(); refreshCats();
     });
     $('#catAdd', d).onsubmit = e => { e.preventDefault(); if (addCategory($('#catNew', d).value)) { $('#catNew', d).value = ''; refreshCats(); } };
-    $('#exportBtn', d).onclick = () => { download('second-b-brain-backup-' + today() + '.json', JSON.stringify(S, null, 2)); toast('Backup downloaded.'); };
+    $('#exportBtn', d).onclick = () => { S.lastBackup = Date.now(); persist(); download('second-b-brain-backup-' + today() + '.json', JSON.stringify(S, null, 2)); toast('Backup downloaded.'); };
     $('#importBtn', d).onclick = () => $('#importFile', d).click();
     $('#importFile', d).onchange = e => {
       const file = e.target.files[0]; if (!file) return;
@@ -529,6 +571,76 @@ function addCategory(name) {
   S.categories.push({ id: 'c' + uid(), name: v, color: PALETTE[S.categories.length % PALETTE.length] }); save(); return true;
 }
 
+/* ── feedback ──────────────────────────────────────────────── */
+function feedbackDialog(mood) {
+  const moods = [['up', '👍 Like it'], ['down', '👎 Something is off'], ['idea', '💡 Idea']];
+  dialog(`<h2>Send feedback</h2><p class="lead">${mood === 'up' ? 'Glad to hear it. What do you like, or what would make it better?' : mood === 'down' ? 'Sorry about that. What got in your way?' : 'What is broken, confusing or missing?'}</p>
+    <form id="feedbackForm"><div class="category-filters" role="group" aria-label="Kind of feedback">${moods.map(([k, l]) => `<button type="button" class="category-all ${mood === k ? 'selected' : ''}" data-mood="${k}" aria-pressed="${mood === k}">${l}</button>`).join('')}</div>
+    <label class="f"><span>Your message</span><textarea id="fbText" rows="4" maxlength="2000" required placeholder="Type here…"></textarea></label>
+    <label class="f"><span>Email or handle, if you want a reply (optional)</span><input id="fbContact" maxlength="200" autocomplete="off"></label>
+    <input id="fbSite" name="website" tabindex="-1" autocomplete="off" hidden>
+    <p class="muted small">Only what you type here is sent, plus the app version. Nothing from your tracker.</p>
+    <div class="foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn dark" type="submit">Send</button></div></form>`, d => {
+    let chosen = mood || '';
+    d.addEventListener('click', e => { const b = e.target.closest('[data-mood]'); if (!b) return; chosen = chosen === b.dataset.mood ? '' : b.dataset.mood; d.querySelectorAll('[data-mood]').forEach(o => { const on = o.dataset.mood === chosen; o.classList.toggle('selected', on); o.setAttribute('aria-pressed', on); }); });
+    $('form', d).onsubmit = async e => {
+      e.preventDefault();
+      const text = $('#fbText', d).value.trim(); if (text.length < 3) return toast('Write a little more.');
+      const issue = FEEDBACK_URL + '?title=' + encodeURIComponent('Feedback') + '&body=' + encodeURIComponent(text + '\n\n---\nVersion ' + VERSION);
+      if (!FEEDBACK_API) { window.open(issue, '_blank', 'noopener'); d.close(); return; }
+      const btn = $('button[type=submit]', d); btn.disabled = true; btn.textContent = 'Sending…';
+      try {
+        const r = await fetch(FEEDBACK_API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, mood: chosen, contact: $('#fbContact', d).value.trim(), website: $('#fbSite', d).value, version: VERSION, where: isStandalone() ? 'installed' : 'browser' }) });
+        if (!r.ok) throw new Error('send');
+        d.close(); toast('Thank you. Your feedback was sent.');
+      } catch (_) { btn.disabled = false; btn.textContent = 'Send'; toast('Could not send that. Check your connection and try again.'); }
+    };
+  });
+}
+
+/* ── shareable recap image ─────────────────────────────────── */
+const SLOT_HEX = { learn: '#dfe80c', build: '#63dcd8', create: '#e0528c', research: '#3a7be0', read: '#8f8fd0', other: '#a39e99' };
+function drawRecap(r) {
+  const W = 1080, H = 1350, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d'), font = (w, px) => `${w} ${px}px Inter, -apple-system, "Helvetica Neue", Arial, sans-serif`, ink = '#2b2523';
+  const bg = g.createLinearGradient(0, 0, W, H); bg.addColorStop(0, '#d9f3ef'); bg.addColorStop(0.5, '#f1e6fb'); bg.addColorStop(1, '#fdeadb'); g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  const round = (x, y, w, h, rad, fill) => { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, rad); else g.rect(x, y, w, h); g.fillStyle = fill; g.fill(); };
+  const totals = Core.dayTotals(S.sessions), total = rangeTotal(totals, r), list = S.sessions.filter(x => x.date >= r.from && x.date <= r.to);
+  const days = Object.keys(totals).filter(d => d >= r.from && d <= r.to && totals[d] > 0).length, st = Core.streaks(totals, today());
+  g.fillStyle = ink; g.font = font(600, 34); g.fillText('my ' + r.noun + ' in focus', 80, 120);
+  g.globalAlpha = 0.6; g.font = font(400, 30); g.fillText(r.sub, 80, 166); g.globalAlpha = 1;
+  g.font = font(300, 190); g.fillText(hm(total), 72, 360);
+  g.font = font(400, 32); g.globalAlpha = 0.7; g.fillText(`${list.length} session${list.length === 1 ? '' : 's'} · ${days} active day${days === 1 ? '' : 's'} · ${st.current} day streak`, 80, 420); g.globalAlpha = 1;
+  round(60, 470, W - 120, 380, 44, 'rgba(255,255,255,0.62)');
+  const rows = S.categories.map(c => ({ c, ms: list.reduce((n, x) => n + (x.cat === c.id ? x.ms : 0), 0) })).filter(x => x.ms > 0).sort((a, b) => b.ms - a.ms).slice(0, 5), top = Math.max(1, ...rows.map(x => x.ms));
+  if (!rows.length) { g.fillStyle = ink; g.globalAlpha = 0.6; g.font = font(400, 34); g.fillText('Nothing tracked in this ' + r.noun + ' yet.', 100, 670); g.globalAlpha = 1; }
+  rows.forEach((x, i) => {
+    const y = 520 + i * 64, hex = SLOT_HEX[cc(x.c.id).slice(9)] || SLOT_HEX.other;
+    g.fillStyle = ink; g.font = font(500, 30); g.fillText(x.c.name.slice(0, 14), 100, y + 30);
+    round(330, y + 4, 480, 34, 17, 'rgba(0,0,0,0.06)'); round(330, y + 4, Math.max(34, 480 * x.ms / top), 34, 17, hex);
+    g.fillStyle = ink; g.font = font(400, 30); g.fillText(hm(x.ms), 835, y + 30);
+  });
+  g.fillStyle = ink; g.font = font(600, 30); g.fillText('last 16 weeks', 80, 930);
+  const cols = Core.heatmap(totals, today(), S.weekStartsOn, 16), cell = 44, gap = 12, rowH = 30, levels = ['rgba(255,255,255,0.7)', '#b9cdf0', '#3a7be0', '#e0528c', '#dfe80c'];
+  cols.forEach((col, i) => col.forEach((c, j) => { if (!c.future) round(80 + i * (cell + gap), 956 + j * (rowH + 9), cell, rowH, 9, levels[c.level]); }));
+  g.fillStyle = ink; g.font = font(600, 32); g.fillText('second b brain', 80, H - 56);
+  g.globalAlpha = 0.6; g.font = font(400, 28); g.textAlign = 'right'; g.fillText('bhavya-gx.github.io/second-b-brain', W - 80, H - 56); g.textAlign = 'left'; g.globalAlpha = 1;
+  return cv;
+}
+function recapDialog() {
+  const kind = ['month', 'year'].includes(S.period) ? S.period : 'week', r = periodRange(kind, Math.min(0, S.weekOffset || 0)), cv = drawRecap(r), name = 'second-b-brain-' + r.noun + '-' + r.from + '.png';
+  dialog(`<h2>Your ${r.noun}, as a picture</h2><p class="lead">${esc(r.sub)}. Share it or save it.</p><img class="recap-img" alt="Recap image: ${esc(hm(rangeTotal(Core.dayTotals(S.sessions), r)))} of focused time, ${esc(r.sub)}" src="${cv.toDataURL('image/png')}">
+    <div class="foot"><button class="btn" data-close>Close</button><button class="btn" id="recapSave">Save image</button><button class="btn dark" id="recapShare">Share</button></div>`, d => {
+    const blob = () => new Promise(res => cv.toBlob(res, 'image/png'));
+    const saveIt = async () => { const a = document.createElement('a'); a.href = URL.createObjectURL(await blob()); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); toast('Image saved.'); };
+    $('#recapSave', d).onclick = saveIt;
+    $('#recapShare', d).onclick = async () => {
+      try { const file = new File([await blob()], name, { type: 'image/png' }); if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'My ' + r.noun + ' in focus' }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+      saveIt();
+    };
+  });
+}
+
 /* ── sample data ───────────────────────────────────────────── */
 function addSampleData() {
   let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -548,7 +660,7 @@ function addSampleData() {
 async function lookupPaper(ref) {
   /* arXiv papers, and any DOI Crossref does not know, are looked up on DataCite. */
   const datacite = async doi => {
-    const r = await fetch('https://api.datacite.org/dois/' + encodeURI(doi)); if (!r.ok) throw new Error('lookup');
+    const r = await fetch('https://api.datacite.org/dois/' + encodeURI(doi), { signal: AbortSignal.timeout(12000) }); if (!r.ok) throw new Error('lookup');
     const a = ((await r.json()).data || {}).attributes || {}, title = ((a.titles || [])[0] || {}).title;
     if (!title) throw new Error('missing');
     return { title: title.replace(/\s+/g, ' ').trim(), authors: Core.formatAuthors((a.creators || []).map(c => c.familyName ? c.familyName + ', ' + (c.givenName || '') : c.name || '').filter(Boolean)), year: Number(a.publicationYear) || '', venue: a.publisher && typeof a.publisher === 'string' ? a.publisher + '.' : '', link: 'https://doi.org/' + doi };
@@ -557,7 +669,7 @@ async function lookupPaper(ref) {
     const p = await datacite('10.48550/arXiv.' + ref.id);
     return Object.assign(p, { venue: 'arXiv:' + ref.id + '.', link: 'https://arxiv.org/abs/' + ref.id });
   }
-  const r = await fetch('https://api.crossref.org/works/' + encodeURIComponent(ref.id));
+  const r = await fetch('https://api.crossref.org/works/' + encodeURIComponent(ref.id), { signal: AbortSignal.timeout(12000) });
   if (!r.ok) return datacite(ref.id);
   const m = (await r.json()).message || {}, title = (m.title || [])[0];
   if (!title) throw new Error('missing');
@@ -597,7 +709,8 @@ function mergeRemote(r) {
 }
 let syncing = false, syncTimer = 0, syncAgain = false;
 const syncUrl = () => (S && S.sync.url) || DEFAULT_SYNC_URL;
-function queueSync() { if (!syncUrl() || !S.sync.code) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(true), 4000); }
+let lastSynced = '';
+function queueSync() { if (!syncUrl() || !S.sync.code || syncPayload() === lastSynced) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(true), 4000); }
 async function syncNow(quiet) {
   const SYNC_URL = S && syncUrl();
   if (!SYNC_URL || !S.sync.code || !window.crypto || !crypto.subtle) return false;
@@ -619,7 +732,7 @@ async function syncNow(quiet) {
       if (!p.ok) throw new Error('put ' + p.status);
       ok = true;
     }
-    if (ok) { S.sync.last = Date.now(); persist(); }
+    if (ok) { S.sync.last = Date.now(); lastSynced = syncPayload(); persist(); }
     else throw new Error('busy');
   } catch (_) { if (!quiet) toast('Could not sync right now. Your changes are safe on this device.'); }
   syncing = false;
@@ -689,6 +802,10 @@ document.addEventListener('click', e => {
   const at = s => e.target.closest(s); let b;
   if (b = at('[data-tab]')) { S.tab = b.dataset.tab; save(); render(); window.scrollTo(0, 0); return; }
   if (b = at('[data-theme-toggle]')) { setTheme(document.documentElement.dataset.theme !== 'dark'); render(); return; }
+  if (b = at('[data-period]')) { S.period = b.dataset.period; S.weekOffset = 0; save(); render(); return; }
+  if (b = at('[data-month]')) { const now = today(); S.period = 'month'; S.weekOffset = (Number(b.dataset.month.slice(0, 4)) - Number(now.slice(0, 4))) * 12 + Number(b.dataset.month.slice(5)) - Number(now.slice(5, 7)); save(); render(); return; }
+  if (b = at('[data-rate]')) { S.asked = true; save(); render(); return feedbackDialog(b.dataset.rate); }
+  if (b = at('[data-paper]')) { S.paperId = b.dataset.paper; S.prompt = 0; save(); render(); window.scrollTo(0, 0); return; }
   if (b = at('[data-filter-go]')) { S.filter = b.dataset.filterGo; S.tab = 'progress'; save(); render(); return; }
   if (b = at('[data-quick-cat]')) return sessionDialog(null, today(), b.dataset.quickCat);
   if (b = at('[data-week]')) { S.weekOffset = Math.min(0, (S.weekOffset || 0) + Number(b.dataset.week)); save(); render(); return; }
@@ -721,10 +838,16 @@ document.addEventListener('click', e => {
   if (act === 'begin' || act === 'sample') {
     const keep = [...document.querySelectorAll('[data-toggle-cat][aria-pressed="true"]')].map(x => x.dataset.toggleCat);
     if (!keep.length) return toast('Keep at least one thing to track.');
-    S.categories = S.categories.filter(c => keep.includes(c.id)); S.timer.cat = S.categories[0].id; S.onboarded = true;
+    S.categories = S.categories.filter(c => keep.includes(c.id)); S.timer.cat = S.categories[0].id; S.onboarded = true; S.seenVersion = VERSION; S.firstUse = Date.now();
     if (act === 'sample') addSampleData();
     save(); render(); window.scrollTo(0, 0); return;
   }
+  if (act === 'exportNow') { S.lastBackup = Date.now(); save(); download('second-b-brain-backup-' + today() + '.json', JSON.stringify(S, null, 2)); render(); toast('Backup downloaded. Keep it somewhere safe.'); return; }
+  if (act === 'snoozeBackup') { S.backupSnooze = Date.now(); save(); render(); return; }
+  if (act === 'dismissRate') { S.asked = true; save(); render(); return; }
+  if (act === 'dismissNew') { S.seenVersion = VERSION; save(); render(); return; }
+  if (act === 'feedback') return feedbackDialog('');
+  if (act === 'recap') return recapDialog();
   if (act === 'clearSample') { S.sessions = S.sessions.filter(x => !x.sample); S.sample = false; save(); render(); toast('Sample data cleared. This space is yours now.'); return; }
   if (act === 'dismissInstall') { S.installDismissed = true; save(); render(); return; }
   if (act === 'install') { if (installEvent) { installEvent.prompt(); installEvent = null; S.installDismissed = true; save(); render(); } else toast('Use your browser menu: “Install app” or “Add to Home Screen”.'); return; }
@@ -737,7 +860,6 @@ document.addEventListener('submit', e => {
     e.preventDefault();
     const text = $('#smartLogText').value.trim(), mins = Core.parseMinutes(text), cat = $('#logCat').value;
     if (!mins) return toast('Add how long, like “45 mins” or “2-4pm”.');
-    if (!cat) return toast('Pick a category for this time.');
     const start = new Date(Date.now() - mins * 60000);
     S.sessions.push({ id: uid(), date: today(), start: iso(start) === today() ? pad(start.getHours()) + ':' + pad(start.getMinutes()) : '', end: '', ms: mins * 60000, cat, note: text, paperId: '' });
     S.drafts.log = ''; save(); render(); toast('Logged ' + hm(mins * 60000) + ' of ' + CAT(cat).name + '.');
@@ -761,6 +883,7 @@ document.addEventListener('input', e => {
     const mins = Core.parseMinutes(t.value); $('#logHint').textContent = mins ? '= ' + hm(mins * 60000) : '';
     const guess = Core.guessCategory(t.value, S.categories); if (guess) $('#logCat').value = guess;
   }
+  if (t.id === 'libSearch') { const q = t.value.trim().toLowerCase(); let n = 0; document.querySelectorAll('.lib-item').forEach(el => { const hit = !q || el.dataset.find.includes(q); el.hidden = !hit; if (hit) n++; }); $('#libEmpty').hidden = n > 0; }
   if (t.id === 'noteText') { S.drafts.note = t.value; save(); }
   if (t.dataset.answer) { currentPaper().answers[t.dataset.answer] = t.value; save(); }
 });
@@ -773,15 +896,27 @@ document.addEventListener('change', e => {
 });
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent = e; });
 window.addEventListener('storage', e => { if (e.key === KEY && e.newValue && !document.querySelector('dialog[open]')) { S = load(); snap = null; stamp(); render(); } });
-document.addEventListener('toggle', e => { const t = e.target, k = t.classList && (t.classList.contains('session-details') ? 'openSessions' : t.classList.contains('paper-library') ? 'openLibrary' : t.classList.contains('research-next') ? 'openNotes' : ''); if (k) { S[k] = t.open; save(); } }, true);
+document.addEventListener('toggle', e => { const t = e.target, k = t.classList && (t.classList.contains('library') ? 'openLib' : t.classList.contains('session-details') ? 'openSessions' : t.classList.contains('paper-library') ? 'openLibrary' : t.classList.contains('library') ? 'openLib' : t.classList.contains('research-next') ? 'openNotes' : ''); if (k) { S[k] = t.open; save(); } }, true);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(); syncNow(true); } });
 
 if (COUNTER_CODE && location.protocol === 'https:') { const g = document.createElement('script'); g.async = true; g.src = 'https://gc.zgo.at/count.js'; g.dataset.goatcounter = 'https://' + COUNTER_CODE + '.goatcounter.com/count'; document.head.appendChild(g); }
 S = load();
 stamp();
-S.visits = (S.visits || 0) + 1; persist();
+S.visits = (S.visits || 0) + 1;
+if (!S.firstUse) S.firstUse = Date.now();
+if (S.onboarded && !S.seenVersion) S.seenVersion = 'earlier';
+persist();
 applyLite();
 render();
 syncNow(true);
+/* Home-screen shortcuts open the app with ?do=focus or ?do=log. */
+try {
+  const todo = new URLSearchParams(location.search).get('do');
+  if (todo && S.onboarded) {
+    history.replaceState(null, '', location.pathname);
+    if (todo === 'focus' && !timerActive()) startFocus();
+    if (todo === 'log') { S.tab = 'focus'; render(); const el = $('#smartLogText'); if (el) el.focus(); }
+  }
+} catch (_) {}
 setInterval(tick, 1000);
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});

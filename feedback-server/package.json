@@ -1,0 +1,7 @@
+{
+  "name": "second-b-brain-feedback",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Optional feedback inbox for Second B Brain. Stores short written feedback in a private store.",
+  "dependencies": { "@vercel/blob": "^2.9.0" }
+}
