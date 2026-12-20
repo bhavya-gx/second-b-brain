@@ -59,7 +59,7 @@
     for (const x of sessions) if (!cat || cat === 'all' || x.cat === cat) out[x.date] = (out[x.date] || 0) + x.ms;
     return out;
   }
-  function heatLevel(ms) { return !ms ? 0 : ms < 3600000 ? 1 : ms < 9000000 ? 2 : ms < 18000000 ? 3 : 4; }
+  function heatLevel(ms) { return !ms ? 0 : ms < 3600000 ? 1 : ms < 10800000 ? 2 : ms < 18000000 ? 3 : 4; }
 
   /* A year of weeks ending with the current one: columns of 7 days, oldest first. */
   function heatmap(totals, end, startsOn, weeks) {

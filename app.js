@@ -3,7 +3,7 @@
 'use strict';
 const { pad, iso, today, addDays, weekStart, hm, clock } = Core;
 const KEY = 'sbb.v1';
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const $ = (s, el) => (el || document).querySelector(s);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -80,7 +80,7 @@ let toastTimer;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2600); }
 function dialog(html, onOpen) {
   const d = document.createElement('dialog');
-  d.className = 'sheet'; d.innerHTML = html; document.body.appendChild(d);
+  d.innerHTML = `<div class="dlg">${html}</div>`; document.body.appendChild(d);
   d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-close]')) d.close(); });
   d.addEventListener('close', () => d.remove());
   d.showModal();
@@ -131,134 +131,199 @@ function tick() {
   if (el) {
     const ms = timerMs(), t = S.timer;
     el.textContent = clock(ms);
-    const ring = $('#ring');
-    if (ring) ring.style.setProperty('--p', (t.target ? Math.min(1, ms / (t.target * 60000)) : (ms % 3600000) / 3600000) * 360 + 'deg');
+    const ring = $('#focusRing');
+    if (ring) ring.style.setProperty('--ring-progress', (t.target ? Math.min(1, ms / (t.target * 60000)) : 0) * 360 + 'deg');
     const st = $('#ringStatus');
-    if (st) st.textContent = t.target ? (ms >= t.target * 60000 ? 'Target reached' : t.target + ' min target') : 'Elapsed time';
+    if (st) st.textContent = t.target ? (ms >= t.target * 60000 ? 'Target reached' : t.target + ' min session') : 'Elapsed time';
   }
   document.title = S.timer.running ? clock(timerMs()) + ' · Second B Brain' : 'Second B Brain';
 }
 
 /* ── screens ───────────────────────────────────────────────── */
+const ic = d => `<svg class="icon" viewBox="0 0 24 24">${d}</svg>`;
+const I = {
+  check: ic('<polyline points="20 6 9 17 4 12"/>'),
+  play: ic('<polygon points="6 4 20 12 6 20 6 4"/>'),
+  pause: ic('<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>'),
+  plus: ic('<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>'),
+  pen: ic('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>')
+};
+/* Each category wears one of five colour slots, so your own categories get a colour too. */
+const SLOTS = ['learn', 'build', 'create', 'research', 'read'];
+const cc = id => { const i = S.categories.findIndex(c => c.id === id); return 'category-' + (SLOTS.includes(id) ? id : i < 0 ? 'other' : SLOTS[i % SLOTS.length]); };
+const hLabel = h => (h % 12 || 12) + (h < 12 ? 'am' : 'pm');
 function nav() {
-  return `<header class="navigation"><nav class="tabs" aria-label="Views">${[['focus', 'focus'], ['progress', 'progress'], ['research', 'research']].map(([k, l]) =>
+  const dark = document.documentElement.dataset.theme === 'dark';
+  return `<div class="navigation"><nav class="tabs" aria-label="Views">${[['focus', 'today'], ['research', 'research'], ['progress', 'progress']].map(([k, l]) =>
     `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}" aria-current="${S.tab === k ? 'page' : 'false'}">${l}</button>`).join('')}</nav>
-    <button class="iconbtn" data-act="settings" aria-label="Settings and backup" title="Settings and backup">⚙︎</button></header>`;
+    <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch to ${dark ? 'light' : 'dark'} mode" title="Switch to ${dark ? 'light' : 'dark'} mode"><span aria-hidden="true">${dark ? '☼' : '◐'}</span></button>
+    <div class="topbar"><button class="save-menu" id="syncBtn" data-act="settings" aria-haspopup="dialog" aria-label="Settings and backup" title="Settings and backup"><span aria-hidden="true">⌄</span><i class="save-indicator" aria-hidden="true"></i></button></div></div>`;
 }
 function focusCard() {
-  const t = S.timer, active = timerActive(), c = CAT(t.cat), p = paper(t.paperId);
-  if (!active) {
-    return `<section class="card focus" style="--c:${esc(c.color)}"><div class="rowb"><h2>deep focus</h2><small>Ready when you are</small></div>
-      <div class="focus-row"><label class="sr-only" for="focusCat">Category</label><select id="focusCat">${catOptions(t.cat)}</select>
-      <button class="btn dark" data-act="start">▶ Start focus</button></div>
-      <div class="targets" role="group" aria-label="Session target">${[[0, 'No target'], [25, '25 min'], [50, '50 min'], [90, '90 min']].map(([m, l]) =>
-        `<button data-target="${m}" aria-pressed="${t.target === m}">${l}</button>`).join('')}</div></section>`;
-  }
-  return `<section class="card focus running" style="--c:${esc(c.color)}"><div class="rowb"><h2>deep focus</h2><small>${t.running ? '● in progress' : 'Paused'}</small></div>
-    <div class="focus-live"><div class="focus-meta"><span class="pill">${esc(c.name)}</span>${p ? `<p class="reading">Reading: ${esc(p.title)}</p>` : ''}</div>
-    <div class="ring" id="ring"><div class="ring-face"><div class="clock" id="clock">${clock(timerMs())}</div><small id="ringStatus">Elapsed time</small></div></div></div>
-    <div class="focus-actions"><button class="btn glass" data-act="${t.running ? 'pause' : 'start'}">${t.running ? '❚❚ Pause' : '▶ Resume'}</button>
-    <button class="btn dark" data-act="finish">✓ Finish</button></div></section>`;
+  const t = S.timer, ms = timerMs(), active = timerActive(), c = CAT(t.cat), p = paper(t.paperId), slot = cc(t.cat).slice(9);
+  const deg = (t.target ? Math.min(1, ms / (t.target * 60000)) : 0) * 360;
+  return `<section class="card timer category-focus-${slot} ${active ? 'timer-active' : 'timer-idle'} ${t.running ? 'timer-running' : ''}"><div class="rowb"><h2>deep focus</h2><span class="session-state ${t.running ? 'is-running' : ''}">${t.running ? 'In progress' : active ? 'Paused' : 'Ready when you are'}</span></div>
+    <div class="focus-ring" id="focusRing" style="--ring-progress:${deg}deg"><div class="focus-ring-face"><span class="ring-caption">${esc(c.name)}</span><div class="clock" id="clock">${clock(ms)}</div><small id="ringStatus">${t.target ? t.target + ' min session' : 'Elapsed time'}</small></div></div>
+    ${p && active ? `<p class="muted small reading">Reading: ${esc(p.title)}</p>` : ''}
+    <div class="f timer-category"><label for="focusCategory">Category</label><select id="focusCategory" class="${cc(t.cat)}" ${active ? 'disabled' : ''}>${catOptions(t.cat)}</select></div>
+    <div class="timerbtns"><button class="btn ${active ? 'soft' : 'dark'}" id="pauseBtn" data-act="${t.running ? 'pause' : 'start'}">${t.running ? I.pause + ' Pause' : I.play + (active ? ' Resume' : ' Start focus')}</button>${active ? `<button class="btn dark" id="stopBtn" data-act="finish">${I.check} Finish</button>` : ''}</div>
+    <details class="timer-more"><summary>Options${t.target ? ' · ' + t.target + ' min' : ''}</summary><div class="f"><label for="focusTarget">Ring target (optional)</label><select id="focusTarget">${[[0, 'Open session'], [25, '25 minutes'], [30, '30 minutes'], [45, '45 minutes'], [60, '60 minutes'], [90, '90 minutes']].map(([n, l]) => `<option value="${n}" ${t.target === n ? 'selected' : ''}>${l}</option>`).join('')}</select></div><p class="muted small">The timer keeps running until you finish.</p>${active ? '<button class="textbtn" id="resetBtn" data-act="discard">Discard this session</button>' : ''}</details>
+  </section>`;
 }
-function mixBar(from, to) {
-  const rows = S.categories.map(c => ({ c, ms: S.sessions.reduce((n, x) => n + (x.cat === c.id && x.date >= from && x.date <= to ? x.ms : 0), 0) })).filter(r => r.ms > 0);
+function allocation(from, to, f) {
+  const rows = S.categories.map(c => ({ c, ms: S.sessions.reduce((n, x) => n + (x.cat === c.id && x.date >= from && x.date <= to && (!f || f === 'all' || f === c.id) ? x.ms : 0), 0) })).filter(r => r.ms > 0);
   const total = rows.reduce((n, r) => n + r.ms, 0);
-  if (!total) return '<p class="muted small">Finish a session to see where your time goes.</p>';
-  return `<div class="mix" role="img" aria-label="${esc(rows.map(r => r.c.name + ' ' + hm(r.ms)).join(', '))}">${rows.map(r => `<i style="width:${r.ms / total * 100}%;background:${esc(r.c.color)}"></i>`).join('')}</div>
-    <div class="mix-key">${rows.map(r => `<span><i style="background:${esc(r.c.color)}"></i>${esc(r.c.name)} <b>${hm(r.ms)}</b></span>`).join('')}</div>`;
+  return { rows, total, html: total ? `<div class="allocation-wrap"><div class="allocation-bar" role="img" aria-label="${esc(rows.map(r => r.c.name + ' ' + hm(r.ms)).join(', '))}">${rows.map(r => `<i class="${cc(r.c.id)}" style="width:${r.ms / total * 100}%"></i>`).join('')}</div>
+    <div class="allocation-key">${rows.map(r => `<button class="${cc(r.c.id)}" data-filter-go="${esc(r.c.id)}"><i></i>${esc(r.c.name)} <b>${hm(r.ms)}</b></button>`).join('')}</div></div>` : '<p class="muted small">Finish a session to see where your time goes.</p>' };
+}
+/* Minutes worked in each hour of each weekday (Mon first), from sessions that have a start time. */
+function hourGrid(list, from) {
+  const grid = Array.from({ length: 7 }, () => new Array(24).fill(0));
+  for (const x of list) {
+    if (x.date < from || !x.start) continue;
+    const p = x.start.split(':'), row = (new Date(x.date + 'T12:00:00').getDay() + 6) % 7;
+    let t = Number(p[0]) * 60 + Number(p[1]), left = Math.round(x.ms / 60000);
+    while (left > 0) { const take = Math.min(left, 60 - (t % 60)); grid[(row + Math.floor(t / 1440)) % 7][Math.floor(t / 60) % 24] += take; t += take; left -= take; }
+  }
+  return grid;
+}
+function rhythmPreview(totals) {
+  const end = today(), cols = Core.heatmap(totals, end, S.weekStartsOn, 16);
+  let days = 0, total = 0;
+  cols.forEach(col => col.forEach(c => { if (!c.future && c.ms) { days++; total += c.ms; } }));
+  const grid = hourGrid(S.sessions, addDays(end, -55)), byHour = Array.from({ length: 24 }, (_, h) => grid.reduce((a, r) => a + r[h], 0)), top = Math.max(...byHour, 1);
+  const peaks = byHour.map((v, h) => [h, v]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 2).map(x => hLabel(x[0]));
+  return `<section class="card analysis-card analysis-preview"><div class="rowb"><h2>Your rhythm</h2><button class="textbtn" data-tab="progress">See analysis ↗</button></div>
+    <div class="pv-body"><div class="pv-heat"><div class="hm-grid">${cols.map(col => `<div class="hm-col">${col.map(c => c.future ? '<i class="hm-cell hm-future"></i>' : `<i class="hm-cell l${c.level}" title="${c.date} · ${c.ms ? hm(c.ms) : 'nothing tracked'}"></i>`).join('')}</div>`).join('')}</div><small>${days} active day${days === 1 ? '' : 's'} · ${hm(total)} in 16 weeks</small></div>
+    <div class="pv-hours"><strong>${peaks.length ? 'Peak ' + peaks.join(' · ') : 'Your peak hours will show here'}</strong><div class="pv-strip">${byHour.map((v, h) => `<i style="height:${Math.max(6, v / top * 100)}%" title="${hLabel(h)} · ${hm(v * 60000)}"></i>`).join('')}</div><div class="pv-axis"><span>12am</span><span>6am</span><span>12pm</span><span>6pm</span><span>12am</span></div></div></div></section>`;
 }
 function focusScreen() {
   const d = today(), ws = weekStart(d, S.weekStartsOn), totals = Core.dayTotals(S.sessions);
   const week = Array.from({ length: 7 }, (_, i) => totals[addDays(ws, i)] || 0).reduce((a, b) => a + b, 0);
-  const draft = S.drafts.log || '', mins = Core.parseMinutes(draft);
-  return `<main class="stage">${focusCard()}
-    <section class="card"><div class="rowb"><h2>Your time</h2><button class="textbtn" data-tab="progress">Explore ↗</button></div>
-      <div class="totals"><div><span>Today</span><strong>${hm(totals[d])}</strong></div><div><span>Yesterday</span><strong>${hm(totals[addDays(d, -1)])}</strong></div><div><span>This week</span><strong>${hm(week)}</strong></div></div>
-      <p class="eyebrow dark">This week’s mix</p>${mixBar(ws, addDays(ws, 6))}</section>
-    <section class="card"><div class="rowb"><h2>Already did the work?</h2><small id="logHint">${mins ? '= ' + hm(mins * 60000) : ''}</small></div>
-      <form id="logForm"><label class="sr-only" for="logText">What did you do, and for how long?</label>
-      <textarea id="logText" rows="2" maxlength="300" placeholder="e.g. 45 mins reading, or 2-4pm build">${esc(draft)}</textarea>
-      <div class="rowb"><select id="logCat" aria-label="Category"><option value="">Pick category</option>${catOptions(Core.guessCategory(draft, S.categories))}</select><button class="btn dark" type="submit">Log it</button></div>
-      <p class="muted small">Write the time the way you would in your notes. It counts in your charts and heat map.</p></form></section></main>`;
+  const draft = S.drafts.log || '', mins = Core.parseMinutes(draft), p = currentPaper();
+  const catToday = id => S.sessions.reduce((n, x) => n + (x.cat === id && x.date === d ? x.ms : 0), 0);
+  const active = Object.keys(totals).filter(k => totals[k] > 0).length;
+  return `<main class="today-shell view-stage view-enter"><div id="deepFocus">${focusCard()}</div>
+    <div class="today-main"><section class="card capture"><div class="rowb"><h2>What did you do?</h2><button class="textbtn" data-act="history">History</button></div>
+      <form id="smartLogForm"><label class="sr-only" for="smartLogText">What did you do, and for how long?</label>
+      <textarea id="smartLogText" rows="2" maxlength="300" placeholder="e.g. 45 mins reading, or 2-4pm build">${esc(draft)}</textarea>
+      <div class="rowb"><span class="muted small"><span id="logHint">${mins ? '= ' + hm(mins * 60000) : ''}</span> Time and category are picked up automatically.</span><button class="btn dark" type="submit">Log it</button></div>
+      <label class="sr-only" for="logCat">Category</label><select id="logCat" class="log-cat"><option value="">Pick category</option>${catOptions(Core.guessCategory(draft, S.categories))}</select></form>
+      <div class="capture-grid">${S.categories.slice(0, 4).map(c => `<button class="capture-tile ${cc(c.id)}" data-quick-cat="${esc(c.id)}" aria-label="Add ${esc(c.name)} time"><span class="capture-plus">+</span><b>${esc(c.name)}</b><small>${hm(catToday(c.id))} today</small></button>`).join('')}</div>
+      <div class="capture-foot"><button class="textbtn" data-act="addSession">Add past session</button><button class="textbtn" data-act="settings">Edit categories</button></div></section>
+    <div class="today-summary"><section class="card time-pulse"><div class="rowb"><h2>Your time</h2><button class="textbtn" data-tab="progress">Explore ↗</button></div>
+      <div class="time-totals"><button data-day="${d}"><span>Today</span><strong>${hm(totals[d])}</strong></button><button data-day="${addDays(d, -1)}"><span>Yesterday</span><strong>${hm(totals[addDays(d, -1)])}</strong></button><button data-tab="progress"><span>This week</span><strong>${hm(week)}</strong></button></div>
+      <div class="rowb allocation-heading"><span>This week’s mix</span><small>Focused sessions</small></div><div id="todayAllocation" class="allocation-wrap">${allocation(ws, addDays(ws, 6)).html}</div></section>
+    <div class="utility-shortcuts"><button class="category-research" data-tab="research"><i aria-hidden="true">↗</i><span>Research</span><small>${p ? esc(p.status) : 'Add a paper'}</small></button>
+      <button class="category-read" data-tab="progress"><i aria-hidden="true">↗</i><span>Heat map</span><small>${active} active day${active === 1 ? '' : 's'}</small></button>
+      <button class="category-create" data-act="settings"><i aria-hidden="true">↗</i><span>Backup</span><small>Export & settings</small></button></div></div></div>
+    ${rhythmPreview(totals)}</main>`;
 }
 function heatCard(totals) {
   const end = today(), cols = Core.heatmap(totals, end, S.weekStartsOn), st = Core.streaks(totals, end);
   const labels = Array.from({ length: 7 }, (_, i) => i % 2 ? DAYS[(S.weekStartsOn + i) % 7] : '');
   let last = -1;
-  const months = cols.map((col, i) => { const m = new Date(col[0].date + 'T12:00:00').getMonth(); if (m !== last && new Date(col[0].date + 'T12:00:00').getDate() <= 7) { last = m; return `<span style="grid-column:${i + 1}">${MONTHS[m]}</span>`; } return ''; }).join('');
-  return `<section class="card heat"><div class="rowb"><h2>Your year</h2><small>${S.filter === 'all' ? 'All focused time' : esc(CAT(S.filter).name) + ' only'}</small></div>
-    <div class="stats"><div><strong>${hm(st.total)}</strong><small>tracked</small></div><div><strong>${st.active}</strong><small>active days</small></div><div><strong>${st.current}d</strong><small>current streak</small></div><div><strong>${st.longest}d</strong><small>longest streak</small></div></div>
+  const months = cols.map((col, i) => { const x = new Date(col[0].date + 'T12:00:00'), m = x.getMonth(); if (m !== last && x.getDate() <= 7) { last = m; return `<span style="grid-column:${i + 1}">${MONTHS[m]}</span>`; } return ''; }).join('');
+  return `<section class="card analysis-card heatmap-card"><div class="rowb"><h2>Your year</h2><span class="small">${S.filter === 'all' ? 'All focused time' : esc(CAT(S.filter).name) + ' only'}</span></div>
+    <div class="an-stats"><div><strong>${hm(st.total)}</strong><small>tracked</small></div><div><strong>${st.active}</strong><small>active days</small></div><div><strong>${st.current}d</strong><small>current streak</small></div><div><strong>${st.longest}d</strong><small>longest streak</small></div></div>
     <div class="hm-scroll" id="hmScroll"><div class="hm-wrap"><div class="hm-days">${labels.map(l => `<span>${l}</span>`).join('')}</div><div>
-      <div class="hm-months" style="grid-template-columns:repeat(${cols.length},var(--cell))">${months}</div>
-      <div class="hm-grid">${cols.map(col => `<div class="hm-col">${col.map(c => c.future ? '<i class="hm-cell future"></i>' : `<button class="hm-cell l${c.level}" data-day="${c.date}" aria-label="${esc(longDate(c.date))}: ${hm(c.ms)}"></button>`).join('')}</div>`).join('')}</div></div></div></div>
-    <div class="rowb hm-foot"><span class="legend">Less ${[0, 1, 2, 3, 4].map(l => `<i class="hm-cell l${l}"></i>`).join('')} More</span><small>${st.best ? 'Best day ' + shortDate(st.best) + ' · ' + hm(totals[st.best]) : 'Tap a day for its sessions'}</small></div></section>`;
+      <div class="hm-months" style="grid-template-columns:repeat(${cols.length},var(--hm-cell))">${months}</div>
+      <div class="hm-grid">${cols.map(col => `<div class="hm-col">${col.map(c => c.future ? '<i class="hm-cell hm-future"></i>' : `<i class="hm-cell l${c.level}" data-day="${c.date}" title="${esc(longDate(c.date))} · ${c.ms ? hm(c.ms) : 'nothing tracked'}"></i>`).join('')}</div>`).join('')}</div></div></div></div>
+    <div class="an-legend"><span>Less</span>${[0, 1, 2, 3, 4].map(l => `<i class="hm-cell l${l}"></i>`).join('')}<span>More</span><small>${st.best ? 'Best day ' + shortDate(st.best) + ' · ' + hm(totals[st.best]) : 'Tap a day for its sessions'}</small></div></section>`;
 }
 function rhythmCard() {
   const from = addDays(today(), -55), list = S.sessions.filter(x => S.filter === 'all' || x.cat === S.filter);
-  const hours = Core.hourProfile(list, from), peak = Math.max(...hours);
-  if (!peak) return '';
-  const top = hours.map((m, h) => [m, h]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).slice(0, 3).map(x => (x[1] % 12 || 12) + (x[1] < 12 ? 'am' : 'pm'));
-  const byDay = new Array(7).fill(0);
-  list.forEach(x => { if (x.date >= from) byDay[new Date(x.date + 'T12:00:00').getDay()] += x.ms; });
-  const total = hours.reduce((a, b) => a + b, 0), before = hours.slice(0, 12).reduce((a, b) => a + b, 0), late = hours.slice(21).reduce((a, b) => a + b, 0);
-  return `<section class="card"><div class="rowb"><h2>When you work</h2><small>Last 8 weeks</small></div>
-    <div class="stats"><div><strong>${top.join(' · ')}</strong><small>peak hours</small></div><div><strong>${DAYS[byDay.indexOf(Math.max(...byDay))]}</strong><small>busiest day</small></div><div><strong>${Math.round(before / total * 100)}%</strong><small>before noon</small></div><div><strong>${Math.round(late / total * 100)}%</strong><small>after 9pm</small></div></div>
-    <div class="hours" role="img" aria-label="Minutes worked by hour of day">${hours.map((m, h) => `<i style="height:${Math.max(2, m / peak * 100)}%" title="${h}:00 · ${hm(m * 60000)}"></i>`).join('')}</div>
-    <div class="hours-axis"><span>12am</span><span>6am</span><span>12pm</span><span>6pm</span><span>11pm</span></div></section>`;
+  const grid = hourGrid(list, from), byHour = Array.from({ length: 24 }, (_, h) => grid.reduce((a, r) => a + r[h], 0)), total = byHour.reduce((a, b) => a + b, 0);
+  if (!total) return `<section class="card analysis-card rhythm-card"><div class="rowb"><h2>When you work</h2><span class="small">Last 8 weeks</span></div><p class="chart-caption">Use the timer, or add a start time to a session, and your working hours will show here.</p></section>`;
+  const DAY = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], byDay = grid.map(r => r.reduce((a, b) => a + b, 0));
+  const top = byHour.map((v, h) => [h, v]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => hLabel(x[0]));
+  const max = Math.max(...grid.map(r => Math.max(...r)), 1), lvl = v => !v ? 0 : v < max * .25 ? 1 : v < max * .5 ? 2 : v < max * .75 ? 3 : 4;
+  const before = byHour.slice(0, 12).reduce((a, b) => a + b, 0), late = byHour.slice(21).reduce((a, b) => a + b, 0);
+  return `<section class="card analysis-card rhythm-card"><div class="rowb"><h2>When you work</h2><span class="small">Last 8 weeks</span></div>
+    <div class="an-stats"><div><strong>${top.join(' · ')}</strong><small>peak hours</small></div><div><strong>${DAY[byDay.indexOf(Math.max(...byDay))]}</strong><small>busiest day</small></div><div><strong>${Math.round(before / total * 100)}%</strong><small>before noon</small></div><div><strong>${Math.round(late / total * 100)}%</strong><small>after 9pm</small></div></div>
+    <div class="rh-scroll"><div class="rh-grid"><div class="rh-bars"><span></span>${byHour.map((v, h) => `<i style="height:${Math.max(3, v / Math.max(...byHour, 1) * 100)}%" title="${hLabel(h)} · ${hm(v * 60000)}"></i>`).join('')}</div>
+    ${grid.map((r, d) => `<div class="rh-row"><span class="rh-day">${DAY[d]}</span>${r.map((v, h) => `<i class="rh-cell l${lvl(v)}" title="${DAY[d]} ${hLabel(h)} · ${v ? hm(v * 60000) : 'nothing'}"></i>`).join('')}</div>`).join('')}
+    <div class="rh-row rh-hours"><span class="rh-day"></span>${byHour.map((_, h) => `<span>${h % 3 === 0 ? hLabel(h) : ''}</span>`).join('')}</div></div></div>
+    <p class="chart-caption">Each square is one hour of the week. Sessions are spread across the hours they covered.</p></section>`;
 }
 function sessionRow(x) {
   const c = CAT(x.cat), p = paper(x.paperId);
-  return `<button class="session" data-session="${esc(x.id)}"><i style="background:${esc(c.color)}"></i><span><b>${hm(x.ms)}</b> ${esc(c.name)}${x.note ? ' · ' + esc(x.note) : p ? ' · ' + esc(p.title) : ''}</span><small>${esc(longDate(x.date))}${x.start ? ' · ' + esc(x.start) : ''}</small></button>`;
+  return `<div class="item"><div class="body"><div class="hd"><span class="dur">${hm(x.ms)}</span><span class="chip ${cc(x.cat)}"><i></i>${esc(c.name)}</span></div>
+    <div class="meta">${esc(longDate(x.date))}${x.start ? ' · ' + esc(x.start) + (x.end ? ' – ' + esc(x.end) : '') : ''}</div>${x.note || p ? `<div class="meta">${esc(x.note || p.title)}</div>` : ''}</div>
+    <button class="iconbtn" data-session="${esc(x.id)}" aria-label="Edit session">${I.pen}</button></div>`;
 }
 function progressScreen() {
-  const ws = addDays(weekStart(today(), S.weekStartsOn), 7 * Math.min(0, S.weekOffset || 0)), we = addDays(ws, 6), f = S.filter;
+  const ws = addDays(weekStart(today(), S.weekStartsOn), 7 * Math.min(0, S.weekOffset || 0)), we = addDays(ws, 6), f = S.filter, current = !S.weekOffset;
   const totals = Core.dayTotals(S.sessions, f), days = Array.from({ length: 7 }, (_, i) => addDays(ws, i));
   const sum = from => Array.from({ length: 7 }, (_, i) => totals[addDays(from, i)] || 0).reduce((a, b) => a + b, 0);
   const total = sum(ws), prev = sum(addDays(ws, -7)), peak = Math.max(3600000, ...days.map(d => totals[d] || 0));
   const list = S.sessions.filter(x => x.date >= ws && x.date <= we && (f === 'all' || x.cat === f)).sort((a, b) => (b.date + (b.start || '')).localeCompare(a.date + (a.start || '')));
-  return `<main class="stage"><div class="weeknav"><button class="iconbtn" data-week="-1" aria-label="Previous week">‹</button><div><b>${S.weekOffset ? (S.weekOffset === -1 ? 'Last week' : 'Week of ' + shortDate(ws)) : 'This week'}</b><small>${shortDate(ws)} to ${shortDate(we)}</small></div><button class="iconbtn" data-week="1" aria-label="Next week" ${S.weekOffset >= 0 ? 'disabled' : ''}>›</button></div>
-    <div class="filters" role="group" aria-label="Filter by category"><button data-filter="all" aria-pressed="${f === 'all'}">All</button>${S.categories.map(c => `<button data-filter="${esc(c.id)}" aria-pressed="${f === c.id}"><i style="background:${esc(c.color)}"></i>${esc(c.name)}</button>`).join('')}</div>
-    <section class="card hours-card"><div class="rowb"><div><p class="eyebrow">${f === 'all' ? 'Focused time' : esc(CAT(f).name) + ' time'}</p><strong class="big">${hm(total)}</strong></div><div class="compare"><b>${hm(prev)}</b><small>week before</small></div></div>
-      <div class="bars">${days.map(d => { const ms = totals[d] || 0, fut = d > today(); return `<button class="bar ${d === today() ? 'today' : ''}" data-day="${d}" ${fut ? 'disabled' : ''} aria-label="${esc(longDate(d))}: ${fut ? 'not yet' : hm(ms)}"><span>${fut ? '·' : hm(ms)}</span><div><i style="height:${ms / peak * 100}%"></i></div><span>${DAYS[new Date(d + 'T12:00:00').getDay()]}</span></button>`; }).join('')}</div>
-      <p class="caption">Tap a day for its sessions.</p></section>
-    <section class="card"><div class="rowb"><h2>Where it went</h2><small>${list.length} session${list.length === 1 ? '' : 's'}</small></div>${mixBar(ws, we)}</section>
-    ${heatCard(totals)}${rhythmCard()}
-    <section class="card"><div class="rowb"><h2>Sessions</h2><button class="btn" data-act="addSession">+ Add time</button></div>${list.length ? list.map(sessionRow).join('') : '<p class="muted small">No sessions in this week yet.</p>'}</section></main>`;
+  const mix = allocation(ws, we, f), barCat = f === 'all' ? '' : cc(f);
+  return `<main class="progress-layout view-stage view-enter">
+    <div class="weeknav"><button class="btn" data-week="-1" aria-label="Previous week">‹</button><div><b>${current ? 'This week' : S.weekOffset === -1 ? 'Last week' : 'Week of ' + shortDate(ws)}</b><span class="muted">${shortDate(ws)} to ${shortDate(we)}</span></div><button class="btn" data-week="1" aria-label="Next week" ${current ? 'disabled' : ''}>›</button></div>
+    <div class="category-filters" role="group" aria-label="Filter by category"><button class="category-all ${f === 'all' ? 'selected' : ''}" data-filter="all" aria-pressed="${f === 'all'}">All</button>${S.categories.map(c => `<button class="${cc(c.id)} ${f === c.id ? 'selected' : ''}" data-filter="${esc(c.id)}" aria-pressed="${f === c.id}">${esc(c.name)}</button>`).join('')}</div>
+    <div class="analytics-grid"><section class="card hours-card"><div class="rowb"><div><p class="eyebrow">${f === 'all' ? 'Focused time' : esc(CAT(f).name) + ' time'}</p><strong class="analytics-total" id="progressTotal">${hm(total)}</strong></div><div class="comparison"><b>${hm(prev)}</b><small>previous full week</small></div></div>
+      <p class="chart-caption">${current ? 'This week so far · today is still in progress' : 'Full week'}</p>
+      <div class="hours-chart">${days.map((d, i) => { const ms = totals[d] || 0, fut = d > today(); return `<button class="day-column ${d === today() ? 'is-today' : ''}" data-day="${d}" ${fut ? 'disabled' : ''} aria-label="${esc(longDate(d))}: ${fut ? 'not yet' : hm(ms)}"><span class="day-value">${fut ? '' : hm(ms)}</span><span class="day-track"><i class="${barCat || 'category-build'}" style="height:${ms / peak * 100}%;--delay:${i * 55}ms"></i></span><span>${DAYS[new Date(d + 'T12:00:00').getDay()]}</span></button>`; }).join('')}</div>
+      <p class="chart-caption">Tap a day for its sessions.</p></section>
+    <section class="card mix-card"><div class="rowb"><h2>Where it went</h2><span class="small">${list.length} session${list.length === 1 ? '' : 's'}</span></div>${mix.html}
+      ${mix.total ? `<div class="allocation-list">${mix.rows.map(r => `<button class="${cc(r.c.id)}" data-filter-go="${esc(r.c.id)}"><span><i></i>${esc(r.c.name)}</span><strong>${Math.round(r.ms / mix.total * 100)}%</strong></button>`).join('')}</div>` : ''}</section></div>
+    <div class="analysis-grid">${heatCard(totals)}${rhythmCard()}</div>
+    <details class="card session-details" ${S.openSessions ? 'open' : ''}><summary>Session details <span>${list.length} saved</span></summary>
+      <div class="quick"><button class="btn" id="addSession" data-act="addSession">${I.plus} Past session</button></div>
+      ${list.length ? list.map(sessionRow).join('') : '<p class="empty">No sessions in this week yet.</p>'}</details></main>`;
+}
+function paperCard(p) {
+  const lines = PROMPTS.filter(q => (p.answers[q[0]] || '').trim()).map(q => '## ' + q[1] + '\n' + p.answers[q[0]].trim());
+  const notes = p.notes.map(n => '- ' + (n.kind === 'quote' ? '“' + n.text + '”' : n.text) + (n.page ? ' (p. ' + n.page + ')' : ''));
+  return '# ' + p.title + '\n' + Core.citation(p) + (lines.length ? '\n\n' + lines.join('\n\n') : '') + (notes.length ? '\n\n## Notes\n' + notes.join('\n') : '');
 }
 function researchScreen() {
   const p = currentPaper();
-  if (!p) return `<main class="stage"><section class="card"><h2>Your reading list is empty</h2><p class="muted">Add a paper you want to read. Randomise then picks one for you each time.</p><button class="btn dark" data-act="addPaper">+ Add a paper</button></section></main>`;
+  if (!p) return `<main class="research-layout view-stage view-enter"><div class="paper-workspace"><section class="card next-paper category-research"><div class="rowb"><span class="eyebrow">Your reading list is empty</span></div><h2 class="paper-title">Add a paper you want to read</h2><p class="paper-author">Randomise then picks one for you each time.</p><div class="paper-links"><button class="btn dark" data-act="addPaper">Add a paper</button></div></section></div></main>`;
   const i = Math.min(S.prompt || 0, PROMPTS.length - 1), [key, question] = PROMPTS[i], done = PROMPTS.filter(q => (p.answers[q[0]] || '').trim()).length;
-  const read = S.papers.filter(x => x.status === 'Finished').length, going = S.papers.filter(x => /^Pass/.test(x.status)).length;
-  return `<main class="stage">
-    <section class="card paper"><div class="rowb"><span class="eyebrow">Current paper · ${esc(p.status)}</span><button class="textbtn light" data-act="randomise">Randomise ↻</button></div>
-      <p class="topic">${esc([p.topic, p.year].filter(Boolean).join(' · '))}</p><h2 class="paper-title">${esc(p.title)}</h2><p class="authors">${esc(p.authors || '')}</p>
-      <div class="paper-actions">${/^https?:\/\//.test(p.link || '') ? `<a class="btn link" href="${esc(p.link)}" target="_blank" rel="noopener noreferrer">Open paper ↗</a>` : ''}<button class="btn dark" data-act="focusPaper">Start focus</button></div>
-      <div class="paper-meta"><label>Reading progress <select id="paperStatus">${STATUSES.map(s => `<option ${p.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></label><small>${hm(paperMs(p.id))} focused on this paper</small></div></section>
-    <section class="card question"><div class="rowb"><h2>One question at a time</h2><small>${i + 1}/${PROMPTS.length} · ${done} answered</small></div><div class="progressline"><i style="width:${(i + 1) / PROMPTS.length * 100}%"></i></div>
-      <label for="answer" class="q">${esc(question)}</label><textarea id="answer" data-answer="${key}" rows="4" maxlength="4000" placeholder="Type your answer. It saves as you write.">${esc(p.answers[key] || '')}</textarea>
-      <div class="rowb"><small id="answerState">Saved on this device</small><span><button class="btn glass" data-prompt="-1" ${i === 0 ? 'disabled' : ''}>Back</button> <button class="btn dark" data-prompt="1" ${i === PROMPTS.length - 1 ? 'disabled' : ''}>Next →</button></span></div></section>
-    <section class="card"><div class="rowb"><h2>Notes & citations</h2><button class="btn" data-act="copyCitation">Copy citation</button></div>
-      <form id="noteForm"><label class="sr-only" for="noteText">Note or quote</label><textarea id="noteText" rows="2" maxlength="2000" placeholder="A note, or a quote you want to cite…">${esc(S.drafts.note || '')}</textarea>
-      <div class="rowb"><span class="inline"><select id="noteKind" aria-label="Type"><option value="note">Note</option><option value="quote">Quote</option></select><input id="notePage" inputmode="numeric" maxlength="12" placeholder="Page" aria-label="Page"></span><button class="btn dark" type="submit">Save</button></div></form>
-      ${p.notes.length ? p.notes.slice().reverse().map(n => `<div class="note ${n.kind === 'quote' ? 'quote' : ''}"><p>${n.kind === 'quote' ? '“' + esc(n.text) + '”' : esc(n.text)}</p><small>${n.kind === 'quote' ? 'Quote' : 'Note'}${n.page ? ' · p. ' + esc(n.page) : ''}<button class="textbtn" data-del-note="${esc(n.id)}">Delete</button></small></div>`).join('') : '<p class="muted small">Notes and quotes for this paper will collect here, with page numbers.</p>'}</section>
-    <section class="card"><div class="rowb"><h2>Your library</h2><button class="btn" data-act="addPaper">+ Add paper</button></div>
-      <p class="muted small">${S.papers.length} papers · ${read} finished · ${going} in progress</p>
-      ${S.papers.map(x => `<button class="session ${x.id === p.id ? 'current' : ''}" data-paper="${esc(x.id)}"><i class="st s-${x.status.replace(/\s/g, '').toLowerCase()}"></i><span><b>${esc(x.title)}</b></span><small>${esc(x.status)}${x.year ? ' · ' + x.year : ''}</small></button>`).join('')}
-      <details class="method"><summary>The three-pass method</summary><p><b>Pass 1 · 5 minutes.</b> Title, abstract, headings, figures, conclusion.</p><p><b>Pass 2 · up to an hour.</b> Read it through, explain the figures, keep one number.</p><p><b>Pass 3.</b> Re-derive the result and test the assumptions.</p><p class="muted small">From “How to Read a Paper” by S. Keshav, in your starter library.</p></details></section></main>`;
+  return `<main class="research-layout view-stage view-enter"><div class="paper-workspace">
+    <section class="card next-paper category-research"><div class="rowb"><span class="eyebrow">Current paper · ${esc(p.status)}</span><button class="textbtn" data-act="randomise" data-paper-random>Randomise ↻</button></div>
+      <p class="paper-topic">${esc([p.topic, p.year].filter(Boolean).join(' · '))}</p><h2 class="paper-title">${esc(p.title)}</h2><p class="paper-author">${esc(p.authors || '')}</p>
+      <div class="paper-links">${/^https?:\/\//.test(p.link || '') ? `<a class="btn" href="${esc(p.link)}" target="_blank" rel="noopener noreferrer">Open paper ↗</a>` : ''}<button class="btn dark" data-act="focusPaper">Start focus</button></div>
+      <details class="paper-library" ${S.openLibrary ? 'open' : ''}><summary>Library & details <span>${S.papers.length} paper${S.papers.length === 1 ? '' : 's'}</span></summary>
+        <label class="sr-only" for="paperSelect">Choose a paper</label><select id="paperSelect">${S.papers.map(x => `<option value="${esc(x.id)}" ${x.id === p.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>
+        <div class="f paper-pass"><label for="paperStatus">Reading progress</label><select id="paperStatus">${STATUSES.map(s => `<option ${p.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+        <small>${hm(paperMs(p.id))} focused on this paper</small>
+        <div class="paper-actions"><button class="btn" data-act="addPaper">Add a paper</button><button class="btn" data-act="editPaper">Edit this paper</button></div>
+        <details class="reading-method"><summary>The three-pass method</summary><p><b>Pass 1 · 5 minutes.</b> Title, abstract, headings, figures, conclusion.</p><p><b>Pass 2 · 30–60 minutes.</b> Read it through, explain the figures, keep one number.</p><p><b>Pass 3.</b> Re-derive the result and test the assumptions.</p><p>From “How to Read a Paper” by S. Keshav, in your starter library.</p></details></details></section>
+    <section class="card guided-card"><div class="rowb"><h2>One question at a time</h2><span class="paper-step">${i + 1}/${PROMPTS.length}</span></div><div class="prompt-progress" aria-hidden="true"><i style="width:${(i + 1) / PROMPTS.length * 100}%"></i></div>
+      <label class="prompt-question" for="paperAnswer">${esc(question)}</label><textarea id="paperAnswer" data-answer="${key}" rows="4" maxlength="12000" placeholder="Type your answer…">${esc(p.answers[key] || '')}</textarea>
+      <div class="rowb prompt-footer"><small id="answerSaveState">Saves as you type.</small><div><button class="btn" data-prompt="-1" ${i === 0 ? 'disabled' : ''}>Back</button><button class="btn dark" data-prompt="1" ${i === PROMPTS.length - 1 ? 'disabled' : ''}>Next →</button></div></div>
+      <details class="reading-card-tools"><summary>Full card & sharing</summary><div class="paper-actions"><button class="btn" data-act="copyCard">Copy card</button><button class="btn" data-act="copyCitation">Copy citation</button></div>
+        <details class="card-preview"><summary>Full card · ${done} answer${done === 1 ? '' : 's'}</summary><pre>${esc(paperCard(p))}</pre></details></details></section></div>
+    <details class="card research-next" ${S.openNotes || p.notes.length ? 'open' : ''}><summary>Notes & citations <span>${p.notes.length} saved</span></summary>
+      <form id="noteForm"><label class="sr-only" for="noteText">Note or quote</label><textarea id="noteText" rows="3" maxlength="2000" placeholder="A note, or a quote you want to cite…">${esc(S.drafts.note || '')}</textarea>
+      <div class="paper-actions"><select id="noteKind" aria-label="Type"><option value="note">Note</option><option value="quote">Quote</option></select><input id="notePage" inputmode="numeric" maxlength="12" placeholder="Page" aria-label="Page"><button class="btn dark" type="submit">Save</button></div></form>
+      ${p.notes.slice().reverse().map(n => `<div class="saved-note ${n.kind === 'quote' ? 'quote' : ''}"><p>${n.kind === 'quote' ? '“' + esc(n.text) + '”' : esc(n.text)}</p><small>${n.kind === 'quote' ? 'Quote' : 'Note'}${n.page ? ' · p. ' + esc(n.page) : ''} <button class="textbtn" data-del-note="${esc(n.id)}">Delete</button></small></div>`).join('')}</details></main>`;
 }
 function welcome() {
-  return `<main class="stage welcome"><section class="card"><p class="eyebrow dark">Welcome</p><h1>Second B Brain</h1><p class="lead">A calm place to track the work that matters to you.</p>
+  return `<main class="today-shell view-stage view-enter welcome"><section class="card next-paper"><div class="rowb"><span class="eyebrow">Welcome</span></div><h2 class="paper-title">second b brain</h2><p class="paper-author">A calm place to track the work that matters to you.</p>
     <ul class="features"><li><b>Deep focus</b><span>Start a timer when you sit down to work. It counts every minute.</span></li><li><b>Heat maps</b><span>See your history as a year of coloured days, and spot the slow weeks.</span></li><li><b>Research</b><span>Pick a random paper from your list, answer one question at a time, keep notes and citations.</span></li></ul></section>
-    <section class="card"><h2>What do you want to track?</h2><p class="muted small">Keep the ones you like, remove the rest, or add your own. You can change them later in Settings.</p>
-    <div class="chips" id="welcomeCats">${S.categories.map(c => `<button data-toggle-cat="${esc(c.id)}" aria-pressed="true"><i style="background:${esc(c.color)}"></i>${esc(c.name)}</button>`).join('')}</div>
+    <section class="card capture"><div class="rowb"><h2>What do you want to track?</h2></div><p class="muted small">Keep the ones you like, tap to remove the rest, or add your own. You can change them later in Settings.</p>
+    <div class="category-filters" id="welcomeCats">${S.categories.map(c => `<button class="${cc(c.id)} selected" data-toggle-cat="${esc(c.id)}" aria-pressed="true">${esc(c.name)}</button>`).join('')}</div>
     <form id="welcomeAdd" class="rowb"><input id="welcomeNew" maxlength="24" placeholder="Add your own, e.g. writing" aria-label="New category"><button class="btn" type="submit">Add</button></form>
-    <button class="btn dark wide" data-act="begin">Start tracking</button><p class="muted small center">Free. No account. Your data stays on this device.</p></section></main>`;
+    <div class="timerbtns"><button class="btn dark" data-act="begin">Start tracking</button></div><p class="muted small center">Free. No account. Your data stays on this device.</p></section></main>`;
+}
+/* Gives each colour card a blue, pink or yellow glass fill. Neighbours never share a colour. */
+const TONES = ['blue', 'pink', 'yellow'], TONE_FILL = { blue: 'var(--ref-wind)', pink: 'var(--ref-pink-deep)', yellow: 'var(--ref-lime)' };
+const TONE_SEQ = Math.random() < 0.5 ? [0, 2, 1] : [0, 1, 2], TONE_OFFSET = Math.floor(Math.random() * 3);
+function paintTones() {
+  document.querySelectorAll('.timer-idle, .time-totals > button, .capture-grid > .capture-tile, .utility-shortcuts > button, .hours-card, .mix-card, .next-paper, .guided-card, .research-next').forEach((el, i) => {
+    const tone = TONES[TONE_SEQ[(TONE_OFFSET + i) % 3]];
+    el.dataset.tone = tone; el.style.setProperty('--ref-fill', TONE_FILL[tone]);
+  });
 }
 function render() {
   const app = $('#app');
-  if (!S.onboarded) { app.innerHTML = welcome(); return; }
+  if (!S.onboarded) { app.innerHTML = welcome(); paintTones(); return; }
   app.innerHTML = nav() + (S.tab === 'research' ? researchScreen() : S.tab === 'progress' ? progressScreen() : focusScreen());
+  paintTones();
   const hs = $('#hmScroll'); if (hs) hs.scrollLeft = hs.scrollWidth;
   tick();
 }
@@ -269,8 +334,8 @@ function dayDialog(date) {
   dialog(`<h2>${esc(longDate(date))}</h2><p class="lead">${hm(rows.reduce((n, x) => n + x.ms, 0))} focused</p>${rows.length ? rows.map(sessionRow).join('') : '<p class="muted">Nothing tracked on this day.</p>'}
     <div class="foot"><button class="btn" data-add-on="${date}">+ Add time</button><button class="btn dark" data-close>Close</button></div>`);
 }
-function sessionDialog(existing, date) {
-  const x = existing || { date: date || today(), start: '', ms: 0, cat: S.timer.cat, note: '' }, m = Math.round(x.ms / 60000);
+function sessionDialog(existing, date, cat) {
+  const x = existing || { date: date || today(), start: '', ms: 0, cat: cat || S.timer.cat, note: '' }, m = Math.round(x.ms / 60000);
   dialog(`<h2>${existing ? 'Edit session' : 'Add time'}</h2><form id="sessionForm">
     <div class="grid2"><label class="f"><span>Date</span><input type="date" id="sDate" value="${esc(x.date)}" max="${today()}" required></label><label class="f"><span>Started at (optional)</span><input type="time" id="sStart" value="${esc(x.start || '')}"></label></div>
     <div class="grid2"><label class="f"><span>Hours</span><input type="number" id="sH" min="0" max="23" step="1" value="${Math.floor(m / 60)}" inputmode="numeric"></label><label class="f"><span>Minutes</span><input type="number" id="sM" min="0" max="59" step="1" value="${m % 60}" inputmode="numeric"></label></div>
@@ -310,9 +375,10 @@ function paperDialog(existing) {
   });
 }
 function categoriesHtml() {
-  return S.categories.map(c => `<div class="catrow"><input type="color" value="${esc(c.color)}" data-cat-color="${esc(c.id)}" aria-label="Colour for ${esc(c.name)}"><input value="${esc(c.name)}" maxlength="24" data-cat-name="${esc(c.id)}" aria-label="Category name"><button class="textbtn" data-cat-del="${esc(c.id)}" ${S.categories.length < 2 ? 'disabled' : ''}>Remove</button></div>`).join('');
+  return S.categories.map(c => `<div class="catrow"><i class="catdot ${cc(c.id)}"></i><input value="${esc(c.name)}" maxlength="24" data-cat-name="${esc(c.id)}" aria-label="Category name"><button class="textbtn" data-cat-del="${esc(c.id)}" ${S.categories.length < 2 ? 'disabled' : ''}>Remove</button></div>`).join('');
 }
 let installEvent = null;
+function setTheme(dark) { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; try { localStorage.setItem('sbb.theme', dark ? 'dark' : 'light'); } catch (_) {} }
 function settingsDialog() {
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent), standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   dialog(`<h2>Settings</h2>
@@ -326,7 +392,7 @@ function settingsDialog() {
     const refreshCats = () => { $('#catList', d).innerHTML = categoriesHtml(); };
     const ib = $('#installBtn', d);
     if (ib) ib.onclick = async () => { if (installEvent) { installEvent.prompt(); installEvent = null; } else toast('Use your browser menu: “Install app” or “Add to Home Screen”.'); };
-    $('#themeBtn', d).onclick = () => { const dark = document.documentElement.dataset.theme !== 'dark'; document.documentElement.dataset.theme = dark ? 'dark' : 'light'; try { localStorage.setItem('sbb.theme', dark ? 'dark' : 'light'); } catch (_) {} $('#themeBtn', d).textContent = dark ? 'Switch to light' : 'Switch to dark'; };
+    $('#themeBtn', d).onclick = () => { const dark = document.documentElement.dataset.theme !== 'dark'; setTheme(dark); $('#themeBtn', d).textContent = dark ? 'Switch to light' : 'Switch to dark'; };
     $('#weekSel', d).onchange = e => { S.weekStartsOn = Number(e.target.value); save(); };
     d.addEventListener('change', e => {
       const t = e.target;
@@ -368,19 +434,24 @@ function addCategory(name) {
 document.addEventListener('click', e => {
   const at = s => e.target.closest(s); let b;
   if (b = at('[data-tab]')) { S.tab = b.dataset.tab; save(); render(); window.scrollTo(0, 0); return; }
-  if (b = at('[data-target]')) { S.timer.target = Number(b.dataset.target); save(); render(); return; }
+  if (b = at('[data-theme-toggle]')) { setTheme(document.documentElement.dataset.theme !== 'dark'); render(); return; }
+  if (b = at('[data-filter-go]')) { S.filter = b.dataset.filterGo; S.tab = 'progress'; save(); render(); return; }
+  if (b = at('[data-quick-cat]')) return sessionDialog(null, today(), b.dataset.quickCat);
   if (b = at('[data-week]')) { S.weekOffset = Math.min(0, (S.weekOffset || 0) + Number(b.dataset.week)); save(); render(); return; }
   if (b = at('[data-filter]')) { S.filter = b.dataset.filter; save(); render(); return; }
   if (b = at('[data-session]')) { const x = S.sessions.find(o => o.id === b.dataset.session); if (x) sessionDialog(x); return; }
   if (b = at('[data-add-on]')) return sessionDialog(null, b.dataset.addOn);
   if (b = at('[data-day]')) return dayDialog(b.dataset.day);
-  if (b = at('[data-paper]')) { if (b.dataset.paper === S.paperId) return paperDialog(paper(S.paperId)); S.paperId = b.dataset.paper; S.prompt = 0; save(); render(); window.scrollTo(0, 0); return; }
-  if (b = at('[data-prompt]')) { S.prompt = Math.max(0, Math.min(PROMPTS.length - 1, (S.prompt || 0) + Number(b.dataset.prompt))); save(); render(); return; }
+    if (b = at('[data-prompt]')) { S.prompt = Math.max(0, Math.min(PROMPTS.length - 1, (S.prompt || 0) + Number(b.dataset.prompt))); save(); render(); return; }
   if (b = at('[data-del-note]')) { const p = currentPaper(); p.notes = p.notes.filter(n => n.id !== b.dataset.delNote); save(); render(); return; }
-  if (b = at('[data-toggle-cat]')) { b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); return; }
+  if (b = at('[data-toggle-cat]')) { const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); b.classList.toggle('selected', on); return; }
   if (!(b = at('[data-act]'))) return;
   const act = b.dataset.act;
-  if (act === 'start') return startFocus(($('#focusCat') || {}).value);
+  if (act === 'start') return startFocus(($('#focusCategory') || {}).value);
+  if (act === 'discard') { if (!confirm('Discard this session? The time will not be saved.')) return; resetTimer(); save(); render(); return; }
+  if (act === 'history') { S.tab = 'progress'; S.openSessions = true; save(); render(); const el = $('.session-details'); if (el) el.scrollIntoView(); return; }
+  if (act === 'editPaper') return paperDialog(currentPaper());
+  if (act === 'copyCard') { const text = paperCard(currentPaper()); (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast('Card copied.'), () => toast('Copy is not available in this browser.')); return; }
   if (act === 'pause') return pauseFocus();
   if (act === 'finish') return finishFocus();
   if (act === 'settings') return settingsDialog();
@@ -401,9 +472,9 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('submit', e => {
   const f = e.target;
-  if (f.id === 'logForm') {
+  if (f.id === 'smartLogForm') {
     e.preventDefault();
-    const text = $('#logText').value.trim(), mins = Core.parseMinutes(text), cat = $('#logCat').value;
+    const text = $('#smartLogText').value.trim(), mins = Core.parseMinutes(text), cat = $('#logCat').value;
     if (!mins) return toast('Add how long, like “45 mins” or “2-4pm”.');
     if (!cat) return toast('Pick a category for this time.');
     const start = new Date(Date.now() - mins * 60000);
@@ -419,12 +490,12 @@ document.addEventListener('submit', e => {
   if (f.id === 'welcomeAdd') {
     e.preventDefault();
     const pressed = [...document.querySelectorAll('[data-toggle-cat]')].filter(x => x.getAttribute('aria-pressed') !== 'true').map(x => x.dataset.toggleCat);
-    if (addCategory($('#welcomeNew').value)) { render(); pressed.forEach(id => { const el = document.querySelector(`[data-toggle-cat="${id}"]`); if (el) el.setAttribute('aria-pressed', 'false'); }); }
+    if (addCategory($('#welcomeNew').value)) { render(); pressed.forEach(id => { const el = document.querySelector(`[data-toggle-cat="${id}"]`); if (el) { el.setAttribute('aria-pressed', 'false'); el.classList.remove('selected'); } }); }
   }
 });
 document.addEventListener('input', e => {
   const t = e.target;
-  if (t.id === 'logText') {
+  if (t.id === 'smartLogText') {
     S.drafts.log = t.value; save();
     const mins = Core.parseMinutes(t.value); $('#logHint').textContent = mins ? '= ' + hm(mins * 60000) : '';
     const guess = Core.guessCategory(t.value, S.categories); if (guess) $('#logCat').value = guess;
@@ -434,11 +505,14 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const t = e.target;
-  if (t.id === 'focusCat') { S.timer.cat = t.value; save(); render(); }
-  if (t.id === 'paperStatus') { currentPaper().status = t.value; save(); render(); }
+  if (t.id === 'focusCategory') { S.timer.cat = t.value; save(); render(); }
+  if (t.id === 'focusTarget') { S.timer.target = Number(t.value); save(); render(); const m = $('.timer-more'); if (m) m.open = true; }
+  if (t.id === 'paperSelect') { S.paperId = t.value; S.prompt = 0; S.openLibrary = true; save(); render(); }
+  if (t.id === 'paperStatus') { currentPaper().status = t.value; S.openLibrary = true; save(); render(); }
 });
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent = e; });
 window.addEventListener('storage', e => { if (e.key === KEY && e.newValue && !document.querySelector('dialog[open]')) { S = load(); render(); } });
+document.addEventListener('toggle', e => { const t = e.target, k = t.classList && (t.classList.contains('session-details') ? 'openSessions' : t.classList.contains('paper-library') ? 'openLibrary' : t.classList.contains('research-next') ? 'openNotes' : ''); if (k) { S[k] = t.open; save(); } }, true);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 
 S = load();
